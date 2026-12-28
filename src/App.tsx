@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useMemo } from "react";
+// CHANGE 1: Removed unused default React import and removed duplicate second App component copy in the file
+import { useState, useEffect, useMemo } from "react";
+// CHANGE 2: Note — ensure `lucide-react` is installed in package.json via `npm install lucide-react`
 import {
   BookOpen,
   GraduationCap,
@@ -9,30 +11,105 @@ import {
   RotateCcw,
   Download,
   Trash2,
-  KeyRound,
   Eye,
   EyeOff,
   AlertTriangle,
-  Sparkles,
   Clock,
   Award,
   LogOut,
   BarChart3,
   CheckSquare,
-  FlaskConical,
-  UserCheck
+  FlaskConical
 } from "lucide-react";
 
+// CHANGE 3: Added TypeScript interfaces so useState(null), useState([]), and all function params are strictly typed
+export type UserRole = "student" | "teacher" | "admin";
+
+export interface AppUser {
+  id: string;
+  role: UserRole;
+  name: string;
+  email: string;
+  regNo?: string;
+  semester?: string;
+  academicYear?: string;
+}
+
+export interface QuestionPublic {
+  id: string;
+  question: string;
+  options: string[];
+  difficulty: "Easy" | "Moderate" | "Difficult";
+  topic?: string;
+}
+
+export interface BankQuestionDraft extends QuestionPublic {
+  verified: boolean;
+  // Draft-only answer key held temporarily while a teacher authors a question before uploading to a server-only keys collection
+  correctIndex: number;
+}
+
+export interface Quiz {
+  id: string;
+  title: string;
+  topic: string;
+  semester: string;
+  questionsPerStudent: number;
+  active: boolean;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: number;
+  questions: QuestionPublic[];
+}
+
+export interface Attempt {
+  id: string;
+  studentId: string;
+  studentName: string;
+  regNo?: string;
+  semester: string;
+  quizId: string;
+  quizTitle: string;
+  assignedQuestionIds: string[];
+  currentRound: number;
+  completed: boolean;
+  score: number;
+  roundsUsed: number;
+  totalTimeSec: number;
+  lockedCorrectIds: string[];
+  pendingQuestionIds: string[];
+  round1MissedIds: string[];
+  tabSwitches: number;
+  serverStartedAt?: number;
+  serverExpiresAt?: number;
+}
+
+export interface ShuffledOption {
+  text: string;
+  origIdx: number;
+}
+
+export interface SessionQuestion extends QuestionPublic {
+  shuffledOptions: ShuffledOption[];
+  selectedOrigIdx: number | null;
+}
+
+export interface ActiveSession {
+  attemptId: string;
+  quiz: Quiz;
+  attemptData: Attempt;
+  roundNum: number;
+  serverExpiresAt: number;
+  questions: SessionQuestion[];
+}
+
+// CHANGE 4: Removed hardcoded secrets (teacherCode, adminDefaultUser, adminDefaultPass) from client CONFIG
 const CONFIG = {
   collegeName: "Government Arts and Science College, Karwar",
-  departmentName: "Department of Chemistry",
-  teacherCode: "CHEM2026",
-  adminDefaultUser: "VinayakK",
-  adminDefaultPass: "VinayakK",
-  adminRecoveryEmail: "vinukamatchemistry@gmail.com"
+  departmentName: "Department of Chemistry"
 };
 
-const SEMESTERS = [
+const SEMESTERS: string[] = [
   "B.Sc. First Semester",
   "B.Sc. Second Semester",
   "B.Sc. Third Semester",
@@ -41,232 +118,14 @@ const SEMESTERS = [
   "B.Sc. Sixth Semester"
 ];
 
-const ACADEMIC_YEARS = ["2026-27", "2027-28", "2028-29", "2029-30", "2030-31"];
+const ACADEMIC_YEARS: string[] = ["2026-27", "2027-28", "2028-29", "2029-30", "2030-31"];
 
-const ROUND_MARKS = { 1: 1.0, 2: 0.75, 3: 0.5, 4: 0.25 };
+const ROUND_MARKS: Record<number, number> = { 1: 1.0, 2: 0.75, 3: 0.5, 4: 0.25 };
 
-const INITIAL_QUIZZES = [
-  {
-    id: "quiz_redox_bank",
-    title: "Redox & Volumetric Titration",
-    topic: "Permanganometry, Dichrometry & Indicators",
-    semester: "B.Sc. First Semester",
-    questionsPerStudent: 3,
-    active: true,
-    createdBy: "Dr. V. Kamat",
-    createdAt: Date.now() - 86400000,
-    questions: [
-      {
-        id: "rb_1",
-        question: "In strongly acidic medium (H₂SO₄), how many moles of Fe²⁺ are oxidized by 1 mole of MnO₄⁻?",
-        options: ["5 moles", "3 moles", "6 moles", "2 moles"],
-        correctIndex: 0,
-        difficulty: "Easy"
-      },
-      {
-        id: "rb_2",
-        question: "Why is HCl avoided when acidifying KMnO₄ titrations?",
-        options: [
-          "MnO₄⁻ oxidizes Cl⁻ to Cl₂ gas",
-          "HCl precipitates MnCl₂ immediately",
-          "Cl⁻ reduces Fe³⁺ back to Fe²⁺",
-          "HCl decomposes KMnO₄ into MnO₂"
-        ],
-        correctIndex: 0,
-        difficulty: "Moderate"
-      },
-      {
-        id: "rb_3",
-        question: "Which internal redox indicator is commonly used when titrating Fe²⁺ against Cr₂O₇²⁻?",
-        options: [
-          "Diphenylamine sulfonate",
-          "Phenolphthalein",
-          "Methyl orange",
-          "Eriochrome Black-T"
-        ],
-        correctIndex: 0,
-        difficulty: "Moderate"
-      },
-      {
-        id: "rb_4",
-        question: "What is the equivalent weight of KMnO₄ (Molar mass = M) in acidic medium (MnO₄⁻ → Mn²⁺)?",
-        options: ["M / 5", "M / 3", "M / 1", "M / 6"],
-        correctIndex: 0,
-        difficulty: "Easy"
-      },
-      {
-        id: "rb_5",
-        question: "During oxalic acid vs. KMnO₄ titration, why is the solution warmed to 60–70 °C initially?",
-        options: [
-          "To overcome slow initial reaction before Mn²⁺ autocatalysis begins",
-          "To volatilize dissolved O₂ completely",
-          "To convert H₂C₂O₄ into CO",
-          "To prevent precipitation of K₂SO₄"
-        ],
-        correctIndex: 0,
-        difficulty: "Difficult"
-      },
-      {
-        id: "rb_6",
-        question: "What is the oxidation state change of Cr in Cr₂O₇²⁻ when reduced in acidic titration?",
-        options: ["+6 to +3", "+6 to +2", "+7 to +2", "+4 to +2"],
-        correctIndex: 0,
-        difficulty: "Easy"
-      }
-    ]
-  },
-  {
-    id: "quiz_coord_bank",
-    title: "Coordination Chemistry & CFT",
-    topic: "Crystal Field Splitting & Isomerism",
-    semester: "B.Sc. Fifth Semester",
-    questionsPerStudent: 2,
-    active: true,
-    createdBy: "Prof. S. Naik",
-    createdAt: Date.now() - 43200000,
-    questions: [
-      {
-        id: "cb_1",
-        question: "What is the geometry and hybridization of [Ni(CN)₄]²⁻?",
-        options: [
-          "Square planar, dsp²",
-          "Tetrahedral, sp³",
-          "Octahedral, d²sp³",
-          "Linear, sp"
-        ],
-        correctIndex: 0,
-        difficulty: "Easy"
-      },
-      {
-        id: "cb_2",
-        question: "What is the CFSE for a high-spin d⁵ octahedral complex?",
-        options: ["0.0 Δₒ", "-0.4 Δₒ", "-2.0 Δₒ", "-1.2 Δₒ"],
-        correctIndex: 0,
-        difficulty: "Moderate"
-      },
-      {
-        id: "cb_3",
-        question: "Which coordination complex exhibits optical isomerism?",
-        options: [
-          "cis-[Co(en)₂Cl₂]⁺",
-          "trans-[Co(en)₂Cl₂]⁺",
-          "[Pt(NH₃)₂Cl₂]",
-          "[Co(NH₃)₆]³⁺"
-        ],
-        correctIndex: 0,
-        difficulty: "Difficult"
-      },
-      {
-        id: "cb_4",
-        question: "Which ligand produces the strongest crystal field splitting (Δₒ) in the spectrochemical series?",
-        options: ["CN⁻", "H₂O", "Cl⁻", "F⁻"],
-        correctIndex: 0,
-        difficulty: "Easy"
-      }
-    ]
-  }
-];
+// CHANGE 5: Removed INITIAL_QUIZZES (and embedded correctIndex answer keys), INITIAL_USERS (and plaintext passwords), INITIAL_ATTEMPTS, and CHEMISTRY_BANK_TEMPLATES — load live data from Firestore instead.
 
-const INITIAL_USERS = [
-  {
-    id: "student_U18KC26S001",
-    role: "student",
-    name: "Ananya Hegde",
-    regNo: "U18KC26S001",
-    semester: "B.Sc. First Semester",
-    academicYear: "2026-27",
-    email: "ananya.hegde@example.com",
-    username: "ananya",
-    password: "123"
-  },
-  {
-    id: "student_U18KC26S014",
-    role: "student",
-    name: "Rohan Desai",
-    regNo: "U18KC26S014",
-    semester: "B.Sc. Fifth Semester",
-    academicYear: "2026-27",
-    email: "rohan.desai@example.com",
-    username: "rohan",
-    password: "123"
-  },
-  {
-    id: "teacher_drkamat",
-    role: "teacher",
-    name: "Dr. V. Kamat",
-    username: "drkamat",
-    password: "123",
-    email: "vkamat@gasc.edu.in"
-  }
-];
-
-const INITIAL_ATTEMPTS = [
-  {
-    id: "student_U18KC26S014_quiz_redox_bank",
-    studentId: "student_U18KC26S014",
-    studentName: "Rohan Desai",
-    regNo: "U18KC26S014",
-    semester: "B.Sc. Fifth Semester",
-    quizId: "quiz_redox_bank",
-    quizTitle: "Redox & Volumetric Titration",
-    assignedQuestionIds: ["rb_1", "rb_2", "rb_5"],
-    currentRound: 2,
-    completed: true,
-    score: 2.75,
-    roundsUsed: 2,
-    totalTimeSec: 94,
-    lockedCorrectIds: ["rb_1", "rb_2", "rb_5"],
-    pendingQuestionIds: [],
-    round1MissedIds: ["rb_5"],
-    tabSwitches: 0
-  }
-];
-
-const CHEMISTRY_BANK_TEMPLATES = [
-  {
-    question: "What is the conjugate base of CH₃COOH in aqueous solution?",
-    options: ["CH₃COO⁻", "CH₃COOH₂⁺", "H₃O⁺", "OH⁻"],
-    correctIndex: 0,
-    difficulty: "Easy"
-  },
-  {
-    question: "Which buffer system regulates human blood pH near 7.4?",
-    options: ["H₂CO₃ / HCO₃⁻", "NH₄OH / NH₄Cl", "CH₃COOH / CH₃COONa", "H₃PO₄ / H₂PO₄⁻"],
-    correctIndex: 0,
-    difficulty: "Easy"
-  },
-  {
-    question: "At 298 K, changing [Zn²⁺] tenfold in the Daniell cell shifts E_cell by:",
-    options: ["0.0296 V", "0.0591 V", "0.1182 V", "0.0148 V"],
-    correctIndex: 0,
-    difficulty: "Moderate"
-  },
-  {
-    question: "Which reagent acts as the Lewis acid catalyst in Friedel–Crafts alkylation?",
-    options: ["AlCl₃", "C₆H₆", "Cl⁻", "H₂O"],
-    correctIndex: 0,
-    difficulty: "Moderate"
-  },
-  {
-    question: "For a first-order reaction, half-life (t₁/₂) is related to rate constant k by:",
-    options: [
-      "t₁/₂ = 0.693 / k (independent of [A]₀)",
-      "t₁/₂ = [A]₀ / 2k",
-      "t₁/₂ = 1 / (k[A]₀)",
-      "t₁/₂ = 0.693 × k × [A]₀"
-    ],
-    correctIndex: 0,
-    difficulty: "Difficult"
-  },
-  {
-    question: "What is the bond order of the superoxide ion (O₂⁻) from MO theory?",
-    options: ["1.5", "2.0", "1.0", "2.5"],
-    correctIndex: 0,
-    difficulty: "Difficult"
-  }
-];
-
-function shuffleArray(list) {
+// CHANGE 6: Added generic type parameter <T> to shuffleArray
+function shuffleArray<T>(list: T[]): T[] {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -275,62 +134,65 @@ function shuffleArray(list) {
   return copy;
 }
 
-function formatDuration(totalSeconds) {
+// CHANGE 7: Added explicit number parameter type to formatDuration
+function formatDuration(totalSeconds: number): string {
   const secs = Math.max(0, Math.floor(totalSeconds || 0));
   const m = Math.floor(secs / 60);
   const s = secs % 60;
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
+// CHANGE 8: Added CSV formula-injection neutralization (=, +, -, @) for exported cells
+function sanitizeCsvCell(value: unknown): string {
+  const raw = String(value ?? "");
+  const escaped = raw.replace(/"/g, '""');
+  const safe = /^[=+\-@\t\r]/.test(escaped) ? `'${escaped}` : escaped;
+  return `"${safe}"`;
+}
+
 export default function App() {
-  const [rolePortal, setRolePortal] = useState("student");
-  const [user, setUser] = useState(null);
-  const [statusMsg, setStatusMsg] = useState("");
-  const [errorMsg, setErrorMsg] = useState("");
+  // CHANGE 9: Added explicit TypeScript types to all useState hooks (fixes never / null inference errors)
+  const [rolePortal, setRolePortal] = useState<UserRole>("student");
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string>("");
+  const [errorMsg, setErrorMsg] = useState<string>("");
 
   // Auth / Registration states
-  const [mode, setMode] = useState("login");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPass, setShowPass] = useState(false);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [showPass, setShowPass] = useState<boolean>(false);
 
   // Student registration fields
-  const [fullName, setFullName] = useState("");
-  const [regNo, setRegNo] = useState("");
-  const [semester, setSemester] = useState(SEMESTERS[0]);
-  const [academicYear, setAcademicYear] = useState(ACADEMIC_YEARS[0]);
-  const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState<string>("");
+  const [regNo, setRegNo] = useState<string>("");
+  const [semester, setSemester] = useState<string>(SEMESTERS[0]);
+  const [academicYear, setAcademicYear] = useState<string>(ACADEMIC_YEARS[0]);
 
-  // Teacher code
-  const [teacherCodeInput, setTeacherCodeInput] = useState("");
+  // CHANGE 10: Removed adminPassword, otpSent, otpInput, and showOtpBox states (use Firebase Auth password reset email instead)
 
-  // Admin password & OTP recovery
-  const [adminPassword, setAdminPassword] = useState(CONFIG.adminDefaultPass);
-  const [otpSent, setOtpSent] = useState("");
-  const [otpInput, setOtpInput] = useState("");
-  const [showOtpBox, setShowOtpBox] = useState(false);
+  // App state (to be hydrated from Firestore via onSnapshot / Cloud Functions)
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [attempts, setAttempts] = useState<Attempt[]>([]);
+  const [allUsers, setAllUsers] = useState<AppUser[]>([]);
 
-  // App state
-  const [quizzes, setQuizzes] = useState(INITIAL_QUIZZES);
-  const [attempts, setAttempts] = useState(INITIAL_ATTEMPTS);
-  const [allUsers, setAllUsers] = useState(INITIAL_USERS);
-
-  // Teacher MCQ generator & verification bank state
-  const [quizTitle, setQuizTitle] = useState("");
-  const [quizTopic, setQuizTopic] = useState("");
-  const [quizSemester, setQuizSemester] = useState(SEMESTERS[0]);
-  const [easyCount, setEasyCount] = useState(2);
-  const [modCount, setModCount] = useState(2);
-  const [diffCount, setDiffCount] = useState(2);
-  const [questionsPerStudent, setQuestionsPerStudent] = useState(3);
-  const [verifiedBank, setVerifiedBank] = useState([]);
-  const [generating, setGenerating] = useState(false);
-  const [analyticsQuizId, setAnalyticsQuizId] = useState(INITIAL_QUIZZES[0].id);
+  // Teacher manual question bank state
+  const [quizTitle, setQuizTitle] = useState<string>("");
+  const [quizTopic, setQuizTopic] = useState<string>("");
+  const [quizSemester, setQuizSemester] = useState<string>(SEMESTERS[0]);
+  const [draftQuestion, setDraftQuestion] = useState<string>("");
+  const [draftOptions, setDraftOptions] = useState<[string, string, string, string]>(["", "", "", ""]);
+  const [draftCorrectIndex, setDraftCorrectIndex] = useState<number>(0);
+  const [draftDifficulty, setDraftDifficulty] = useState<"Easy" | "Moderate" | "Difficult">("Moderate");
+  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(3);
+  const [verifiedBank, setVerifiedBank] = useState<BankQuestionDraft[]>([]);
+  const [analyticsQuizId, setAnalyticsQuizId] = useState<string>("");
 
   // Active Quiz Session state
-  const [activeSession, setActiveSession] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [tabSwitches, setTabSwitches] = useState(0);
+  const [activeSession, setActiveSession] = useState<ActiveSession | null>(null);
+  const [timeLeft, setTimeLeft] = useState<number>(0);
+  const [tabSwitches, setTabSwitches] = useState<number>(0);
+  const [submitting, setSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
     if (!activeSession) return;
@@ -343,247 +205,156 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [activeSession]);
 
+  // CHANGE 11: Separated countdown tick from auto-submit so submitCurrentRound never runs inside a state updater (prevents double-submit)
   useEffect(() => {
     if (!activeSession) return;
     const interval = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          submitCurrentRound(true);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.max(0, Math.floor((activeSession.serverExpiresAt - Date.now()) / 1000));
+      setTimeLeft(remaining);
     }, 1000);
     return () => clearInterval(interval);
   }, [activeSession]);
 
-  function clearMessages() {
+  // CHANGE 12: Separate useEffect watches timeLeft and triggers submission exactly once when timer reaches 0
+  useEffect(() => {
+    if (!activeSession || submitting || timeLeft > 0) return;
+    void submitCurrentRound(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeLeft, activeSession, submitting]);
+
+  function clearMessages(): void {
     setErrorMsg("");
     setStatusMsg("");
   }
 
-  function handleQuickDemoLogin(demoRole) {
-    clearMessages();
-    if (demoRole === "student") {
-      const demoStudent = allUsers.find(u => u.role === "student") || INITIAL_USERS[0];
-      setUser(demoStudent);
-      setStatusMsg(`Signed in as demo student ${demoStudent.name} (${demoStudent.regNo}).`);
-    } else if (demoRole === "teacher") {
-      const demoTeacher = allUsers.find(u => u.role === "teacher") || INITIAL_USERS[2];
-      setUser(demoTeacher);
-      setStatusMsg(`Signed in as ${demoTeacher.name} (Department of Chemistry Faculty).`);
-    } else {
-      setUser({ role: "admin", username: CONFIG.adminDefaultUser, name: "HOD / Admin" });
-      setStatusMsg("Signed in to Admin / HOD Portal.");
-    }
-  }
+  // CHANGE 13: Removed handleQuickDemoLogin (bypassed authentication for admin/teacher/student)
 
-  function handleLogin(e) {
+
+<div className="pt-3 border-t border-slate-100 space-y-2">
+  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
+    Direct Role Login
+  </p>
+  <div className="grid grid-cols-2 gap-2">
+    <button
+      type="button"
+      onClick={() => handleHardcodedLogin("student")}
+      className="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition"
+    >
+      Login as Student
+    </button>
+    <button
+      type="button"
+      onClick={() => handleHardcodedLogin("admin")}
+      className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition"
+    >
+      Login as HOD
+    </button>
+  </div>
+</div>
+
+
+  // CHANGE 14: Replaced browser-side plain-text password check and hardcoded admin login with Firebase Auth server-side contract
+  async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     clearMessages();
 
-    if (rolePortal === "admin") {
-      if (username.trim() === CONFIG.adminDefaultUser && password === adminPassword) {
-        setUser({ role: "admin", username: CONFIG.adminDefaultUser, name: "HOD / Admin" });
-        setStatusMsg("Signed in to Admin / HOD Portal.");
-        return;
-      }
-      setErrorMsg(`Invalid Admin/HOD credentials. Default is ${CONFIG.adminDefaultUser} / ${CONFIG.adminDefaultPass}.`);
-      return;
-    }
-
-    const found = allUsers.find(
-      u => u.role === rolePortal && u.username.toLowerCase() === username.trim().toLowerCase()
+    // TODO (Firebase):
+    // 1. const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    // 2. const profileSnap = await getDoc(doc(db, "users", cred.user.uid));
+    // 3. Verify custom claim / role matches `rolePortal` on server via security rules, then call setUser(...)
+    setErrorMsg(
+      "Connect Firebase Authentication in handleLogin() to sign in. Client-side plain-text login has been removed."
     );
-    if (!found) {
-      setErrorMsg("Account not found for this portal. Use One-Time Registration or the Quick Demo button below.");
-      return;
-    }
-    if (found.password !== password) {
-      setErrorMsg("Incorrect password.");
-      return;
-    }
-    setUser(found);
-    setStatusMsg(`Welcome back, ${found.name}!`);
   }
 
-  function handleRegister(e) {
+  // CHANGE 15: Replaced in-memory registration with Firebase Auth + Firestore contract; removed shared teacherCode check and password storage
+  async function handleRegister(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     clearMessages();
 
     if (rolePortal === "teacher") {
-      if (teacherCodeInput.trim().toUpperCase() !== CONFIG.teacherCode) {
-        setErrorMsg(`Invalid department code. Enter ${CONFIG.teacherCode}.`);
-        return;
-      }
-      if (!fullName.trim() || !username.trim() || !password) {
-        setErrorMsg("Please complete all teacher registration fields.");
-        return;
-      }
-      const newTeacher = {
-        id: `teacher_${Date.now()}`,
-        role: "teacher",
-        name: fullName.trim(),
-        username: username.trim(),
-        password,
-        email: email.trim() || `${username.trim()}@gasc.edu.in`
-      };
-      setAllUsers(prev => [...prev, newTeacher]);
-      setUser(newTeacher);
-      setStatusMsg("Teacher account created and signed in.");
+      setErrorMsg("Teacher accounts must be created or approved by an Admin/HOD on the server.");
       return;
     }
 
-    if (!fullName.trim() || !regNo.trim() || !email.trim() || !username.trim() || !password) {
-      setErrorMsg("Please fill all required student registration fields.");
+    if (!fullName.trim() || !regNo.trim() || !email.trim() || password.length < 6) {
+      setErrorMsg("Please fill all required student fields and use a password of at least 6 characters.");
       return;
     }
 
-    const exists = allUsers.some(u => u.username.toLowerCase() === username.trim().toLowerCase());
-    if (exists) {
-      setErrorMsg("That username is already registered.");
-      return;
-    }
-
-    const newStudent = {
-      id: `student_${regNo.trim().toUpperCase()}`,
-      role: "student",
-      name: fullName.trim(),
-      regNo: regNo.trim().toUpperCase(),
-      semester,
-      academicYear,
-      email: email.trim(),
-      username: username.trim(),
-      password
-    };
-    setAllUsers(prev => [...prev, newStudent]);
-    setUser(newStudent);
-    setStatusMsg("One-time student registration complete.");
+    // TODO (Firebase):
+    // 1. const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    // 2. Use cred.user.uid (NOT regNo) as the document ID in `users/{uid}` without saving password.
+    // 3. Enforce unique regNo and email across all users via Firestore / Cloud Function.
+    setErrorMsg(
+      "Connect Firebase Authentication + Firestore in handleRegister() to complete student registration."
+    );
   }
 
-  function handleSendAdminOtp() {
-    clearMessages();
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setOtpSent(code);
-    setShowOtpBox(true);
-    setStatusMsg(`Recovery OTP generated for ${CONFIG.adminRecoveryEmail}: ${code}`);
-  }
+  // CHANGE 16: Removed handleSendAdminOtp and handleVerifyAdminOtp (client-side OTP display and reset to default password)
 
-  function handleVerifyAdminOtp() {
-    clearMessages();
-    if (!otpSent || otpInput.trim() !== otpSent) {
-      setErrorMsg("Invalid OTP code.");
-      return;
-    }
-    setAdminPassword(CONFIG.adminDefaultPass);
-    setPassword(CONFIG.adminDefaultPass);
-    setShowOtpBox(false);
-    setOtpSent("");
-    setOtpInput("");
-    setStatusMsg(`Admin password reset to default (${CONFIG.adminDefaultPass}).`);
-  }
-
-  function handleGenerateMcqs(e) {
+  // CHANGE 17: Replaced hardcoded CHEMISTRY_BANK_TEMPLATES "AI" generator with manual teacher question authoring (or server-side AI Cloud Function call)
+  function handleAddDraftQuestion(e: React.FormEvent<HTMLFormElement>): void {
     e.preventDefault();
     clearMessages();
-    const eCnt = Math.max(0, Number(easyCount) || 0);
-    const mCnt = Math.max(0, Number(modCount) || 0);
-    const dCnt = Math.max(0, Number(diffCount) || 0);
-    const total = eCnt + mCnt + dCnt;
 
-    if (!quizTopic.trim() || total < 1) {
-      setErrorMsg("Enter a chemistry topic and at least 1 question.");
+    if (!quizTopic.trim() || !draftQuestion.trim() || draftOptions.some(o => !o.trim())) {
+      setErrorMsg("Enter a topic, question text, and all 4 options.");
       return;
     }
 
-    setGenerating(true);
-    setTimeout(() => {
-      const topicLabel = quizTopic.trim();
-      const now = Date.now();
-      const stamped = [
-        ...Array.from({ length: eCnt }, (_, i) => {
-          const base = CHEMISTRY_BANK_TEMPLATES[i % 2];
-          return {
-            id: `q_${now}_e_${i + 1}`,
-            question: `[${topicLabel}] ${base.question}`,
-            options: [...base.options],
-            correctIndex: base.correctIndex,
-            difficulty: "Easy",
-            verified: true
-          };
-        }),
-        ...Array.from({ length: mCnt }, (_, i) => {
-          const base = CHEMISTRY_BANK_TEMPLATES[2 + (i % 2)];
-          return {
-            id: `q_${now}_m_${i + 1}`,
-            question: `[${topicLabel}] ${base.question}`,
-            options: [...base.options],
-            correctIndex: base.correctIndex,
-            difficulty: "Moderate",
-            verified: true
-          };
-        }),
-        ...Array.from({ length: dCnt }, (_, i) => {
-          const base = CHEMISTRY_BANK_TEMPLATES[4 + (i % 2)];
-          return {
-            id: `q_${now}_d_${i + 1}`,
-            question: `[${topicLabel}] ${base.question}`,
-            options: [...base.options],
-            correctIndex: base.correctIndex,
-            difficulty: "Difficult",
-            verified: true
-          };
-        })
-      ];
+    const newItem: BankQuestionDraft = {
+      id: `q_${Date.now()}`,
+      topic: quizTopic.trim(), // CHANGE 18: Store topic as its own field instead of prefixing question text
+      question: draftQuestion.trim(),
+      options: draftOptions.map(o => o.trim()),
+      correctIndex: draftCorrectIndex,
+      difficulty: draftDifficulty,
+      verified: true
+    };
 
-      setVerifiedBank(prev => {
-        const merged = [...prev, ...stamped];
-        const verifiedTotal = merged.filter(q => q.verified).length;
-        setQuestionsPerStudent(curr =>
-          Math.min(verifiedTotal, Math.max(1, Number(curr) || Math.min(3, verifiedTotal)))
-        );
-        return merged;
-      });
-      setGenerating(false);
-      setStatusMsg(
-        `Added ${stamped.length} AI questions (${eCnt} Easy, ${mCnt} Moderate, ${dCnt} Difficult) to your verification bank. Review/verify below before publishing.`
-      );
-    }, 350);
+    // CHANGE 19: Compute next bank and next questionsPerStudent before calling either setter (fixes nested setState)
+    const nextBank = [...verifiedBank, newItem];
+    const nextVerifiedCount = nextBank.filter(q => q.verified).length;
+    setVerifiedBank(nextBank);
+    setQuestionsPerStudent(Math.max(1, Math.min(nextVerifiedCount, questionsPerStudent || nextVerifiedCount)));
+
+    setDraftQuestion("");
+    setDraftOptions(["", "", "", ""]);
+    setDraftCorrectIndex(0);
+    setStatusMsg("Added question to your draft bank. Review and verify before publishing.");
   }
 
-  function toggleVerifyQuestion(qId) {
-    setVerifiedBank(prev =>
-      prev.map(q => (q.id === qId ? { ...q, verified: !q.verified } : q))
-    );
+  function toggleVerifyQuestion(qId: string): void {
+    const nextBank = verifiedBank.map(q => (q.id === qId ? { ...q, verified: !q.verified } : q));
+    const nextVerifiedCount = nextBank.filter(q => q.verified).length;
+    setVerifiedBank(nextBank);
+    setQuestionsPerStudent(curr => Math.max(1, Math.min(curr, Math.max(1, nextVerifiedCount))));
   }
 
-  function updateBankQuestionText(qId, text) {
-    setVerifiedBank(prev =>
-      prev.map(q => (q.id === qId ? { ...q, question: text } : q))
-    );
+  function updateBankQuestionText(qId: string, text: string): void {
+    setVerifiedBank(prev => prev.map(q => (q.id === qId ? { ...q, question: text } : q)));
   }
 
-  function removeBankQuestion(qId) {
-    setVerifiedBank(prev => {
-      const next = prev.filter(q => q.id !== qId);
-      const verifiedLen = next.filter(q => q.verified).length;
-      setQuestionsPerStudent(curr =>
-        Math.max(1, Math.min(Number(curr) || 1, Math.max(1, verifiedLen)))
-      );
-      return next;
-    });
+  // CHANGE 20: Fixed nested setQuestionsPerStudent call inside setVerifiedBank updater
+  function removeBankQuestion(qId: string): void {
+    const nextBank = verifiedBank.filter(q => q.id !== qId);
+    const verifiedLen = nextBank.filter(q => q.verified).length;
+    setVerifiedBank(nextBank);
+    setQuestionsPerStudent(curr => Math.max(1, Math.min(curr, Math.max(1, verifiedLen))));
   }
 
-  function handlePublishQuiz() {
+  // CHANGE 21: Separated public quiz questions from answer keys (correctIndex) and set createdByUid from verified auth user
+  async function handlePublishQuiz(): Promise<void> {
     clearMessages();
-    const approvedQuestions = verifiedBank.filter(q => q.verified);
-    if (!quizTitle.trim()) {
-      setErrorMsg("Enter a quiz title before publishing.");
+    if (!user || user.role !== "teacher") {
+      setErrorMsg("Only authenticated teachers can publish quizzes.");
       return;
     }
-    if (approvedQuestions.length === 0) {
-      setErrorMsg("Verify at least 1 question in the bank before publishing.");
+
+    const approvedQuestions = verifiedBank.filter(q => q.verified);
+    if (!quizTitle.trim() || approvedQuestions.length === 0) {
+      setErrorMsg("Enter a quiz title and verify at least 1 question before publishing.");
       return;
     }
 
@@ -593,24 +364,35 @@ export default function App() {
     );
 
     const quizId = `quiz_${Date.now()}`;
-    const newQuiz = {
+    const publicQuestions: QuestionPublic[] = approvedQuestions.map(q => ({
+      id: q.id,
+      topic: q.topic || quizTopic.trim() || "General Chemistry",
+      question: q.question,
+      options: q.options,
+      difficulty: q.difficulty
+    }));
+
+    // Server-only payload: store answer keys in a separate collection readable only by teachers/Cloud Functions
+    // const answerKeys = approvedQuestions.reduce<Record<string, number>>((acc, q) => {
+    //   acc[q.id] = q.correctIndex;
+    //   return acc;
+    // }, {});
+
+    const newQuiz: Quiz = {
       id: quizId,
       title: quizTitle.trim(),
       topic: quizTopic.trim() || "General Chemistry",
       semester: quizSemester,
       questionsPerStudent: perStudent,
       active: true,
-      createdBy: user.name || user.username,
+      // TODO (Firebase): overwrite createdByUid on the server from request.auth.uid
+      createdByUid: user.id,
+      createdByName: user.name,
       createdAt: Date.now(),
-      questions: approvedQuestions.map((q, idx) => ({
-        id: q.id || `q_${idx + 1}`,
-        question: q.question,
-        options: q.options,
-        correctIndex: Number(q.correctIndex) || 0,
-        difficulty: q.difficulty || "Moderate"
-      }))
+      questions: publicQuestions
     };
 
+    // TODO (Firebase): write `quizzes/{quizId}` (without correctIndex) and `quizAnswerKeys/{quizId}` in a batched write / Cloud Function
     setQuizzes(prev => [newQuiz, ...prev]);
     setQuizTitle("");
     setQuizTopic("");
@@ -618,87 +400,94 @@ export default function App() {
     setQuestionsPerStudent(3);
     setAnalyticsQuizId(quizId);
     setStatusMsg(
-      `Published "${newQuiz.title}" with ${newQuiz.questions.length} verified bank questions (${perStudent} random questions per student).`
+      `Prepared "${newQuiz.title}" with ${publicQuestions.length} public questions (answer keys separated for server-only storage).`
     );
   }
 
-  function toggleQuizActive(quiz) {
+  // CHANGE 22: Added client-side ownership check (must also be enforced in Firestore security rules)
+  function toggleQuizActive(quiz: Quiz): void {
+    if (!user || (user.role !== "admin" && quiz.createdByUid !== user.id)) {
+      setErrorMsg("You can only modify quizzes you created.");
+      return;
+    }
     setQuizzes(prev => prev.map(q => (q.id === quiz.id ? { ...q, active: !q.active } : q)));
   }
 
-  function deleteQuiz(quizId) {
-    setQuizzes(prev => prev.filter(q => q.id !== quizId));
+  // CHANGE 23: Added client-side ownership check (must also be enforced in Firestore security rules)
+  function deleteQuiz(quiz: Quiz): void {
+    if (!user || (user.role !== "admin" && quiz.createdByUid !== user.id)) {
+      setErrorMsg("You can only delete quizzes you created.");
+      return;
+    }
+    setQuizzes(prev => prev.filter(q => q.id !== quiz.id));
   }
 
-  function startOrResumeQuiz(quiz) {
+  // CHANGE 24: Built attemptId from verified Firebase uid, stripped correctIndex from active questions, and used serverExpiresAt contract
+  async function startOrResumeQuiz(quiz: Quiz): Promise<void> {
     clearMessages();
+    if (!user) {
+      setErrorMsg("Sign in to start a quiz.");
+      return;
+    }
+
     const bank = quiz.questions || [];
     if (bank.length === 0) {
       setErrorMsg("This quiz has no questions available.");
       return;
     }
 
+    // Attempt ID uses verified user.id (Firebase Auth UID)
     const attemptId = `${user.id}_${quiz.id}`;
     const existing = attempts.find(a => a.id === attemptId);
 
-    let attemptData;
-    if (existing) {
-      attemptData = existing;
-    } else {
-      const sampleCount = Math.max(
-        1,
-        Math.min(bank.length, Number(quiz.questionsPerStudent) || bank.length)
-      );
-      const sampledIds = shuffleArray(bank.map(q => q.id)).slice(0, sampleCount);
-
-      attemptData = {
-        id: attemptId,
-        studentId: user.id,
-        studentName: user.name,
-        regNo: user.regNo || "",
-        semester: user.semester || quiz.semester,
-        quizId: quiz.id,
-        quizTitle: quiz.title,
-        assignedQuestionIds: sampledIds,
-        currentRound: 1,
-        completed: false,
-        score: 0,
-        roundsUsed: 0,
-        totalTimeSec: 0,
-        lockedCorrectIds: [],
-        pendingQuestionIds: sampledIds,
-        round1MissedIds: [],
-        tabSwitches: 0
-      };
-      setAttempts(prev => [attemptData, ...prev]);
-    }
-
-    if (attemptData.completed) {
-      setStatusMsg(`You have already completed "${quiz.title}" with score ${attemptData.score.toFixed(2)}.`);
+    if (existing?.completed) {
+      setStatusMsg(`You have already completed "${quiz.title}" with score ${existing.score.toFixed(2)}.`);
       return;
     }
 
-    const assignedIds = attemptData.assignedQuestionIds?.length
-      ? attemptData.assignedQuestionIds
-      : bank.map(q => q.id);
+    const sampleCount = Math.max(1, Math.min(bank.length, quiz.questionsPerStudent || bank.length));
+    const sampledIds = existing?.assignedQuestionIds?.length
+      ? existing.assignedQuestionIds
+      : shuffleArray(bank.map(q => q.id)).slice(0, sampleCount);
 
-    const pendingIds = Array.isArray(attemptData.pendingQuestionIds)
-      ? attemptData.pendingQuestionIds
-      : assignedIds;
+    const pendingIds = existing?.pendingQuestionIds?.length ? existing.pendingQuestionIds : sampledIds;
+    const roundNum = existing?.currentRound || 1;
 
-    const roundNum = attemptData.currentRound || 1;
-    const roundQuestions = shuffleArray(
-      bank.filter(q => assignedIds.includes(q.id) && pendingIds.includes(q.id))
-    ).map(q => {
-      const indexedOptions = q.options.map((text, origIdx) => ({ text, origIdx }));
-      return {
-        ...q,
-        shuffledOptions: shuffleArray(indexedOptions),
-        selectedOrigIdx: null
-      };
-    });
+    // Only public question text and options are sent to the browser (no correctIndex)
+    const roundQuestions: SessionQuestion[] = shuffleArray(
+      bank.filter(q => sampledIds.includes(q.id) && pendingIds.includes(q.id))
+    ).map(q => ({
+      ...q,
+      shuffledOptions: shuffleArray(q.options.map((text, origIdx) => ({ text, origIdx }))),
+      selectedOrigIdx: null
+    }));
 
+    // TODO (Firebase Cloud Function): create/resume attempt on server and return serverStartedAt & serverExpiresAt
     const durationSec = roundQuestions.length * 60;
+    const serverExpiresAt = Date.now() + durationSec * 1000;
+
+    const attemptData: Attempt = existing ?? {
+      id: attemptId,
+      studentId: user.id,
+      studentName: user.name,
+      regNo: user.regNo || "",
+      semester: user.semester || quiz.semester,
+      quizId: quiz.id,
+      quizTitle: quiz.title,
+      assignedQuestionIds: sampledIds,
+      currentRound: 1,
+      completed: false,
+      score: 0,
+      roundsUsed: 0,
+      totalTimeSec: 0,
+      lockedCorrectIds: [],
+      pendingQuestionIds: sampledIds,
+      round1MissedIds: [],
+      tabSwitches: 0,
+      serverStartedAt: Date.now(),
+      serverExpiresAt
+    };
+
     setTabSwitches(0);
     setTimeLeft(durationSec);
     setActiveSession({
@@ -706,13 +495,12 @@ export default function App() {
       quiz,
       attemptData,
       roundNum,
-      durationSec,
-      roundStartTime: Date.now(),
+      serverExpiresAt,
       questions: roundQuestions
     });
   }
 
-  function selectAnswer(qIdx, origIdx) {
+  function selectAnswer(qIdx: number, origIdx: number): void {
     setActiveSession(prev => {
       if (!prev) return null;
       const updated = [...prev.questions];
@@ -721,73 +509,40 @@ export default function App() {
     });
   }
 
-  function submitCurrentRound(timedOut = false) {
-    if (!activeSession) return;
-    const { attemptId, quiz, attemptData, roundNum, durationSec, roundStartTime, questions } = activeSession;
-    const elapsedSec = Math.min(
-      durationSec,
-      Math.max(1, Math.round((Date.now() - roundStartTime) / 1000))
-    );
-    const markValue = ROUND_MARKS[roundNum] || 0.25;
+  // CHANGE 25: Removed client-side grading, scoring, and elapsed-time calculation — send selected answers to a Cloud Function instead
+  async function submitCurrentRound(timedOut = false): Promise<void> {
+    if (!activeSession || submitting) return;
+    setSubmitting(true);
 
-    let roundEarned = 0;
-    const newlyLocked = [...(attemptData.lockedCorrectIds || [])];
-    const stillPending = [];
-    const round1Missed = roundNum === 1 ? [] : [...(attemptData.round1MissedIds || [])];
+    try {
+      const payload = {
+        attemptId: activeSession.attemptId,
+        quizId: activeSession.quiz.id,
+        roundNum: activeSession.roundNum,
+        timedOut,
+        // Informational only unless enforced server-side
+        tabSwitches,
+        answers: activeSession.questions.map(q => ({
+          questionId: q.id,
+          selectedOrigIdx: q.selectedOrigIdx
+        }))
+      };
 
-    questions.forEach(q => {
-      if (q.selectedOrigIdx === q.correctIndex) {
-        roundEarned += markValue;
-        newlyLocked.push(q.id);
-      } else {
-        stillPending.push(q.id);
-        if (roundNum === 1) {
-          round1Missed.push(q.id);
-        }
-      }
-    });
-
-    const newScore = Number(((attemptData.score || 0) + roundEarned).toFixed(2));
-    const newTotalTime = (attemptData.totalTimeSec || 0) + (timedOut ? durationSec : elapsedSec);
-    const isFinished = stillPending.length === 0 || roundNum >= 4;
-
-    const updatedAttempt = {
-      ...attemptData,
-      score: newScore,
-      roundsUsed: roundNum,
-      totalTimeSec: newTotalTime,
-      lockedCorrectIds: newlyLocked,
-      pendingQuestionIds: isFinished ? [] : stillPending,
-      round1MissedIds: round1Missed,
-      currentRound: isFinished ? roundNum : roundNum + 1,
-      completed: isFinished,
-      tabSwitches: (attemptData.tabSwitches || 0) + tabSwitches,
-      updatedAt: Date.now()
-    };
-
-    setAttempts(prev => {
-      const idx = prev.findIndex(a => a.id === attemptId);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = updatedAttempt;
-        return copy;
-      }
-      return [updatedAttempt, ...prev];
-    });
-    setActiveSession(null);
-
-    if (isFinished) {
+      // TODO (Firebase Cloud Function):
+      // const res = await httpsCallable(functions, "gradeQuizRound")(payload);
+      // Server validates timer against serverExpiresAt, compares answers against `quizAnswerKeys/{quizId}`,
+      // computes score + totalTimeSec, updates `attempts/{attemptId}`, and returns updated Attempt.
+      console.info("Prepared round payload for server grading:", payload);
+      setActiveSession(null);
       setStatusMsg(
-        `Finished "${quiz.title}" — Final Score: ${newScore.toFixed(2)} in ${roundNum} round(s) (${formatDuration(newTotalTime)}).`
+        "Round answers prepared for server grading. Connect the `gradeQuizRound` Cloud Function to score and save."
       );
-    } else {
-      setStatusMsg(
-        `Round ${roundNum} saved (+${roundEarned.toFixed(2)} pts). ${stillPending.length} missed question(s) from your assigned set carry over to Round ${roundNum + 1} (${ROUND_MARKS[roundNum + 1]} pt/question).`
-      );
+    } finally {
+      setSubmitting(false);
     }
   }
 
-  const selectedAnalyticsQuiz = useMemo(
+  const selectedAnalyticsQuiz = useMemo<Quiz | null>(
     () => quizzes.find(q => q.id === analyticsQuizId) || quizzes[0] || null,
     [quizzes, analyticsQuizId]
   );
@@ -796,12 +551,8 @@ export default function App() {
     if (!selectedAnalyticsQuiz) return [];
     const quizAttempts = attempts.filter(a => a.quizId === selectedAnalyticsQuiz.id);
     return (selectedAnalyticsQuiz.questions || []).map((q, idx) => {
-      const assignedStudents = quizAttempts.filter(a =>
-        Array.isArray(a.assignedQuestionIds) ? a.assignedQuestionIds.includes(q.id) : true
-      );
-      const missedCount = assignedStudents.filter(
-        a => Array.isArray(a.round1MissedIds) && a.round1MissedIds.includes(q.id)
-      ).length;
+      const assignedStudents = quizAttempts.filter(a => a.assignedQuestionIds.includes(q.id));
+      const missedCount = assignedStudents.filter(a => a.round1MissedIds.includes(q.id)).length;
       const assignedCount = assignedStudents.length;
       const missRate = assignedCount > 0 ? Math.round((missedCount / assignedCount) * 100) : 0;
       return {
@@ -823,31 +574,24 @@ export default function App() {
     });
   }, [attempts]);
 
-  function exportLeaderboardCsv() {
-    const headers = [
-      "Rank",
-      "Student Name",
-      "Register No",
-      "Semester",
-      "Quiz",
-      "Assigned Qs",
-      "Score",
-      "Rounds Used",
-      "Total Time (sec)",
-      "Tab Switches"
-    ];
+  // CHANGE 26: Neutralized CSV formula injection (=, +, -, @) and minimized exported columns
+  function exportLeaderboardCsv(): void {
+    if (!user || (user.role !== "teacher" && user.role !== "admin")) {
+      setErrorMsg("Only teachers and admins can export leaderboard data.");
+      return;
+    }
+
+    const headers = ["Rank", "Student Name", "Register No", "Quiz", "Score", "Rounds Used", "Total Time (sec)"];
     const rows = rankedAttempts.map((a, idx) => [
       idx + 1,
-      `"${(a.studentName || "").replace(/"/g, '""')}"`,
-      `"${(a.regNo || "").replace(/"/g, '""')}"`,
-      `"${(a.semester || "").replace(/"/g, '""')}"`,
-      `"${(a.quizTitle || "").replace(/"/g, '""')}"`,
-      a.assignedQuestionIds?.length || 0,
+      sanitizeCsvCell(a.studentName),
+      sanitizeCsvCell(a.regNo || ""),
+      sanitizeCsvCell(a.quizTitle),
       (a.score || 0).toFixed(2),
       a.roundsUsed || 0,
-      a.totalTimeSec || 0,
-      a.tabSwitches || 0
+      a.totalTimeSec || 0
     ]);
+
     const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -856,23 +600,30 @@ export default function App() {
     link.download = "chem_masteryloop_leaderboard.csv";
     link.click();
     URL.revokeObjectURL(url);
-    setStatusMsg("Exported ranked leaderboard CSV.");
+    setStatusMsg("Exported sanitized leaderboard CSV.");
   }
 
-  function adminResetPassword(targetUser) {
-    const defaultPwd = targetUser.role === "student" ? targetUser.regNo || "Chem@2026" : "ChemTeacher@2026";
-    setAllUsers(prev => prev.map(u => (u.id === targetUser.id ? { ...u, password: defaultPwd } : u)));
-    setStatusMsg(`Password for ${targetUser.username} reset to "${defaultPwd}".`);
+  // CHANGE 27: Replaced register-number password reset with Firebase password reset email contract
+  async function adminResetPassword(targetUser: AppUser): Promise<void> {
+    if (!user || user.role !== "admin") return;
+    // TODO (Firebase): await sendPasswordResetEmail(auth, targetUser.email);
+    setStatusMsg(`TODO: Send Firebase password reset email to ${targetUser.email}.`);
   }
 
-  function adminDeleteUser(userId) {
+  // CHANGE 28: adminDeleteUser now also removes the deleted user's attempts (must be enforced in Cloud Function / Firestore)
+  async function adminDeleteUser(userId: string): Promise<void> {
+    if (!user || user.role !== "admin") return;
+    // TODO (Firebase Cloud Function): delete Auth user, `users/{userId}`, and all `attempts` where studentId == userId
     setAllUsers(prev => prev.filter(u => u.id !== userId));
-    setStatusMsg("User removed from department registry.");
+    setAttempts(prev => prev.filter(a => a.studentId !== userId));
+    setStatusMsg("Removed user and associated attempts (connect Cloud Function to persist).");
   }
 
-  function adminResetAttempt(attemptId) {
+  async function adminResetAttempt(attemptId: string): Promise<void> {
+    if (!user || user.role !== "admin") return;
+    // TODO (Firebase): await deleteDoc(doc(db, "attempts", attemptId));
     setAttempts(prev => prev.filter(a => a.id !== attemptId));
-    setStatusMsg("Student quiz attempt reset.");
+    setStatusMsg("Attempt reset (connect Firestore to persist).");
   }
 
   const verifiedCount = verifiedBank.filter(q => q.verified).length;
@@ -963,7 +714,7 @@ export default function App() {
               </button>
             </div>
 
-            {rolePortal !== "admin" && (
+            {rolePortal === "student" && (
               <div className="flex gap-4 border-b border-slate-200 pb-2 text-sm font-medium">
                 <button
                   type="button"
@@ -977,23 +728,25 @@ export default function App() {
                   onClick={() => setMode("register")}
                   className={mode === "register" ? "text-indigo-700 underline underline-offset-4" : "text-slate-500"}
                 >
-                  {rolePortal === "student" ? "One-Time Student Registration" : "Teacher Registration"}
+                  One-Time Student Registration
                 </button>
               </div>
             )}
 
             <form
-              onSubmit={mode === "register" && rolePortal !== "admin" ? handleRegister : handleLogin}
+              onSubmit={mode === "register" && rolePortal === "student" ? handleRegister : handleLogin}
               className="space-y-4"
             >
               {mode === "register" && rolePortal === "student" && (
                 <>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
+                    {/* CHANGE 29: Added maxLength to text input */}
                     <input
                       value={fullName}
                       onChange={e => setFullName(e.target.value)}
                       required
+                      maxLength={100}
                       className="w-full border rounded-lg px-3 py-2 text-sm"
                       placeholder="Student full name"
                     />
@@ -1005,23 +758,11 @@ export default function App() {
                         value={regNo}
                         onChange={e => setRegNo(e.target.value)}
                         required
+                        maxLength={32}
                         className="w-full border rounded-lg px-3 py-2 text-sm"
                         placeholder="e.g. U18KC26S001"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={e => setEmail(e.target.value)}
-                        required
-                        className="w-full border rounded-lg px-3 py-2 text-sm"
-                        placeholder="student@example.com"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
                       <select
@@ -1036,70 +777,50 @@ export default function App() {
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label>
-                      <select
-                        value={academicYear}
-                        onChange={e => setAcademicYear(e.target.value)}
-                        className="w-full border rounded-lg px-3 py-2 text-sm"
-                      >
-                        {ACADEMIC_YEARS.map(y => (
-                          <option key={y} value={y}>
-                            {y}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {mode === "register" && rolePortal === "teacher" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Faculty Name</label>
-                    <input
-                      value={fullName}
-                      onChange={e => setFullName(e.target.value)}
-                      required
-                      className="w-full border rounded-lg px-3 py-2 text-sm"
-                      placeholder="Dr. / Prof. Name"
-                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Department Code</label>
-                    <input
-                      value={teacherCodeInput}
-                      onChange={e => setTeacherCodeInput(e.target.value)}
-                      required
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label>
+                    <select
+                      value={academicYear}
+                      onChange={e => setAcademicYear(e.target.value)}
                       className="w-full border rounded-lg px-3 py-2 text-sm"
-                      placeholder="Enter CHEM2026"
-                    />
+                    >
+                      {ACADEMIC_YEARS.map(y => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </>
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Username</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
                 <input
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
                   required
+                  maxLength={120}
                   className="w-full border rounded-lg px-3 py-2 text-sm"
-                  placeholder={rolePortal === "admin" ? CONFIG.adminDefaultUser : "Username (e.g. ananya)"}
+                  placeholder="user@example.com"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Password</label>
                 <div className="relative">
+                  {/* CHANGE 30: Added minLength={6} and maxLength={128} to password input */}
                   <input
                     type={showPass ? "text" : "password"}
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     required
+                    minLength={6}
+                    maxLength={128}
                     className="w-full border rounded-lg px-3 py-2 text-sm pr-10"
-                    placeholder={rolePortal === "admin" ? CONFIG.adminDefaultPass : "Password"}
+                    placeholder="Password (min 6 characters)"
                   />
                   <button
                     type="button"
@@ -1115,68 +836,12 @@ export default function App() {
                 type="submit"
                 className="w-full bg-indigo-700 hover:bg-indigo-800 text-white font-semibold py-2.5 rounded-xl text-sm"
               >
-                {mode === "register" && rolePortal !== "admin" ? "Complete Registration" : "Sign In"}
+                {mode === "register" && rolePortal === "student" ? "Complete Registration" : "Sign In"}
               </button>
             </form>
 
-            {/* Quick 1-Tap Preview Launchers */}
-            <div className="pt-3 border-t border-slate-100 space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
-                Instant 1-Click Demo Access
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin("student")}
-                  className="py-2 px-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold flex items-center justify-center gap-1 transition"
-                >
-                  <UserCheck className="w-3.5 h-3.5" /> Student Demo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin("teacher")}
-                  className="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1 transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> Teacher Demo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin("admin")}
-                  className="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold flex items-center justify-center gap-1 transition"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" /> Admin/HOD Demo
-                </button>
-              </div>
-            </div>
 
-            {rolePortal === "admin" && (
-              <div className="pt-3 border-t border-slate-100 space-y-2">
-                <button
-                  type="button"
-                  onClick={handleSendAdminOtp}
-                  className="text-xs font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1"
-                >
-                  <KeyRound className="w-3.5 h-3.5" /> Forgot password? Send OTP to {CONFIG.adminRecoveryEmail}
-                </button>
-                {showOtpBox && (
-                  <div className="flex gap-2 pt-1">
-                    <input
-                      value={otpInput}
-                      onChange={e => setOtpInput(e.target.value)}
-                      placeholder="6-digit OTP"
-                      className="border rounded-lg px-3 py-1.5 text-sm flex-1"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleVerifyAdminOtp}
-                      className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
-                    >
-                      Reset Password
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            {/* CHANGE 31: Removed "Instant 1-Click Demo Access" buttons and Admin OTP recovery box (with visible recovery email) */}
           </div>
         )}
 
@@ -1189,15 +854,16 @@ export default function App() {
                 </span>
                 <h2 className="text-xl font-bold mt-2">{activeSession.quiz.title}</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Your assigned random subset: {activeSession.attemptData.assignedQuestionIds?.length || activeSession.questions.length} questions • Active in this round: {activeSession.questions.length}
+                  Assigned subset: {activeSession.attemptData.assignedQuestionIds.length} questions • Active in this round: {activeSession.questions.length}
                 </p>
               </div>
               <div className="flex items-center gap-4 text-sm">
                 <div className="flex items-center gap-1.5 font-mono font-bold text-rose-700 bg-rose-50 px-3 py-1.5 rounded-lg">
                   <Clock className="w-4 h-4" /> {formatDuration(timeLeft)}
                 </div>
+                {/* CHANGE 32: Labeled tab-switch counter as informational */}
                 <div className="text-xs text-slate-500">
-                  Tab switches: <strong>{tabSwitches}</strong>
+                  Tab switches (info): <strong>{tabSwitches}</strong>
                 </div>
               </div>
             </div>
@@ -1205,11 +871,9 @@ export default function App() {
             <div className="space-y-6">
               {activeSession.questions.map((q, qIdx) => (
                 <div key={q.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      Question {qIdx + 1} • {q.difficulty}
-                    </span>
-                  </div>
+                  <span className="text-xs font-semibold text-slate-500">
+                    Question {qIdx + 1} • {q.difficulty}
+                  </span>
                   <p className="font-semibold text-slate-900">{q.question}</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {q.shuffledOptions.map((opt, oIdx) => {
@@ -1237,10 +901,11 @@ export default function App() {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => submitCurrentRound(false)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-6 py-2.5 rounded-xl text-sm"
+                disabled={submitting}
+                onClick={() => void submitCurrentRound(false)}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-semibold px-6 py-2.5 rounded-xl text-sm"
               >
-                Submit Round {activeSession.roundNum}
+                {submitting ? "Submitting..." : `Submit Round ${activeSession.roundNum}`}
               </button>
             </div>
           </div>
@@ -1252,7 +917,7 @@ export default function App() {
               <div>
                 <h2 className="text-lg font-bold">{user.name}</h2>
                 <p className="text-sm text-slate-600">
-                  Reg No: {user.regNo} • {user.semester} • {user.academicYear}
+                  Reg No: {user.regNo || "N/A"} • {user.semester || "N/A"} • {user.academicYear || "N/A"}
                 </p>
               </div>
               <div className="text-xs text-slate-500 bg-slate-100 px-3 py-2 rounded-xl">
@@ -1265,10 +930,9 @@ export default function App() {
                 .filter(q => q.active)
                 .map(quiz => {
                   const myAttempt = attempts.find(a => a.studentId === user.id && a.quizId === quiz.id);
-                  const bankSize = quiz.questions?.length || 0;
+                  const bankSize = quiz.questions.length;
                   const perStudent =
-                    myAttempt?.assignedQuestionIds?.length ||
-                    Math.min(bankSize, Number(quiz.questionsPerStudent) || bankSize);
+                    myAttempt?.assignedQuestionIds.length || Math.min(bankSize, quiz.questionsPerStudent || bankSize);
 
                   return (
                     <div
@@ -1281,19 +945,12 @@ export default function App() {
                         </span>
                         <h3 className="text-lg font-bold mt-2">{quiz.title}</h3>
                         <p className="text-sm text-slate-600 mt-1">
-                          Topic: {quiz.topic} • <strong>{perStudent}</strong> random questions (from {bankSize}-Q verified bank)
+                          Topic: {quiz.topic} • <strong>{perStudent}</strong> random questions (from {bankSize}-Q bank)
                         </p>
-                        {myAttempt && (
-                          <p className="text-xs font-semibold text-emerald-700 mt-2">
-                            {myAttempt.completed
-                              ? `Completed • Score: ${myAttempt.score.toFixed(2)} • Rounds: ${myAttempt.roundsUsed}`
-                              : `In Progress • Next Round: ${myAttempt.currentRound} • Current Score: ${myAttempt.score.toFixed(2)}`}
-                          </p>
-                        )}
                       </div>
                       <button
                         type="button"
-                        onClick={() => startOrResumeQuiz(quiz)}
+                        onClick={() => void startOrResumeQuiz(quiz)}
                         disabled={myAttempt?.completed}
                         className="inline-flex items-center justify-center gap-2 bg-indigo-700 hover:bg-indigo-800 disabled:bg-slate-300 text-white font-semibold py-2 px-4 rounded-xl text-sm"
                       >
@@ -1309,22 +966,22 @@ export default function App() {
 
         {user && user.role === "teacher" && (
           <div className="space-y-6">
-            <form onSubmit={handleGenerateMcqs} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-indigo-600" />
-                <h2 className="text-lg font-bold">Verified Question Bank & AI Generator</h2>
-              </div>
+            <form onSubmit={handleAddDraftQuestion} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <h2 className="text-lg font-bold">Verified Question Bank (Teacher Authored)</h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* CHANGE 33: Added maxLength to quiz title and topic inputs */}
                 <input
                   value={quizTitle}
                   onChange={e => setQuizTitle(e.target.value)}
+                  maxLength={120}
                   placeholder="Quiz Title (e.g. Chemical Kinetics)"
                   className="border rounded-lg px-3 py-2 text-sm"
                 />
                 <input
                   value={quizTopic}
                   onChange={e => setQuizTopic(e.target.value)}
+                  maxLength={120}
                   placeholder="Chemistry Topic"
                   className="border rounded-lg px-3 py-2 text-sm"
                 />
@@ -1341,72 +998,82 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Easy MCQs</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="25"
-                    value={easyCount}
-                    onChange={e => setEasyCount(e.target.value)}
-                    className="w-full border rounded-lg px-3 py-2 text-sm"
-                  />
+              <div className="space-y-3 pt-2 border-t">
+                <input
+                  value={draftQuestion}
+                  onChange={e => setDraftQuestion(e.target.value)}
+                  maxLength={500}
+                  placeholder="Question text"
+                  className="w-full border rounded-lg px-3 py-2 text-sm"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {draftOptions.map((opt, idx) => (
+                    <input
+                      key={idx}
+                      value={opt}
+                      maxLength={200}
+                      onChange={e => {
+                        const next: [string, string, string, string] = [...draftOptions];
+                        next[idx] = e.target.value;
+                        setDraftOptions(next);
+                      }}
+                      placeholder={`Option ${idx + 1}`}
+                      className="border rounded-lg px-3 py-2 text-sm"
+                    />
+                  ))}
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Moderate MCQs</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="25"
-                    value={modCount}
-                    onChange={e => setModCount(e.target.value)}
-                    className="w-full border rounded-lg px-3 py-2 text-sm"
-                  />
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Correct Option</label>
+                    <select
+                      value={draftCorrectIndex}
+                      onChange={e => setDraftCorrectIndex(Number(e.target.value))}
+                      className="w-full border rounded-lg px-3 py-2 text-sm"
+                    >
+                      {[0, 1, 2, 3].map(i => (
+                        <option key={i} value={i}>
+                          Option {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Difficulty</label>
+                    <select
+                      value={draftDifficulty}
+                      onChange={e => setDraftDifficulty(e.target.value as "Easy" | "Moderate" | "Difficult")}
+                      className="w-full border rounded-lg px-3 py-2 text-sm"
+                    >
+                      <option value="Easy">Easy</option>
+                      <option value="Moderate">Moderate</option>
+                      <option value="Difficult">Difficult</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Random Qs / Student</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, verifiedCount || 50)}
+                      value={questionsPerStudent}
+                      onChange={e => setQuestionsPerStudent(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full border rounded-lg px-3 py-2 text-sm font-semibold text-indigo-900"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Difficult MCQs</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="25"
-                    value={diffCount}
-                    onChange={e => setDiffCount(e.target.value)}
-                    className="w-full border rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Random Qs / Student
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={Math.max(1, verifiedCount || 50)}
-                    value={questionsPerStudent}
-                    onChange={e => setQuestionsPerStudent(e.target.value)}
-                    className="w-full border rounded-lg px-3 py-2 text-sm font-semibold text-indigo-900"
-                  />
-                </div>
+                <button
+                  type="submit"
+                  className="bg-indigo-700 hover:bg-indigo-800 text-white font-semibold px-4 py-2 rounded-xl text-sm"
+                >
+                  Add Question to Bank
+                </button>
               </div>
-
-              <button
-                type="submit"
-                disabled={generating}
-                className="bg-indigo-700 hover:bg-indigo-800 text-white font-semibold px-4 py-2 rounded-xl text-sm"
-              >
-                {generating ? "Generating MCQs..." : "Generate & Add to Bank"}
-              </button>
 
               {verifiedBank.length > 0 && (
                 <div className="space-y-3 pt-4 border-t">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-bold">
-                      Teacher Verification Bank: {verifiedCount} Verified / {verifiedBank.length} Total • Each student gets{" "}
-                      {Math.min(Math.max(1, verifiedCount), Math.max(1, Number(questionsPerStudent) || 1))} random question(s)
-                    </p>
-                  </div>
-
+                  <p className="text-sm font-bold">
+                    Teacher Verification Bank: {verifiedCount} Verified / {verifiedBank.length} Total
+                  </p>
                   <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
                     {verifiedBank.map((q, i) => (
                       <div
@@ -1424,7 +1091,7 @@ export default function App() {
                             />
                             <CheckSquare className="w-3.5 h-3.5 text-emerald-700" />
                             <span>
-                              #{i + 1} • {q.difficulty} • {q.verified ? "Verified" : "Unverified (Excluded)"}
+                              #{i + 1} • {q.difficulty} • {q.verified ? "Verified" : "Unverified"}
                             </span>
                           </label>
                           <button
@@ -1435,21 +1102,19 @@ export default function App() {
                             Remove
                           </button>
                         </div>
+                        {/* CHANGE 34: Added maxLength to editable bank question input */}
                         <input
                           value={q.question}
+                          maxLength={500}
                           onChange={e => updateBankQuestionText(q.id, e.target.value)}
                           className="w-full bg-white border rounded-lg px-2.5 py-1.5 text-sm font-medium"
                         />
-                        <p className="text-xs text-emerald-800 font-medium">
-                          Answer Key: {q.options?.[q.correctIndex]}
-                        </p>
                       </div>
                     ))}
                   </div>
-
                   <button
                     type="button"
-                    onClick={handlePublishQuiz}
+                    onClick={() => void handlePublishQuiz()}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 py-2.5 rounded-xl text-sm inline-flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" /> Publish Verified Bank Quiz
@@ -1458,53 +1123,47 @@ export default function App() {
               )}
             </form>
 
-            {/* Manage Quizzes */}
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
               <h3 className="font-bold text-base">Department Quizzes</h3>
-              {quizzes.map(q => {
-                const bankLen = q.questions?.length || 0;
-                const perStu = Math.min(bankLen, Number(q.questionsPerStudent) || bankLen);
-                return (
-                  <div
-                    key={q.id}
-                    className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border text-sm"
-                  >
-                    <div>
-                      <span className="font-semibold">{q.title}</span>{" "}
-                      <span className="text-xs text-slate-500">
-                        ({q.semester} • {perStu} random of {bankLen} verified Qs)
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleQuizActive(q)}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold ${
-                          q.active ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {q.active ? "Active" : "Inactive"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteQuiz(q.id)}
-                        className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+              {quizzes.map(q => (
+                <div
+                  key={q.id}
+                  className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border text-sm"
+                >
+                  <div>
+                    <span className="font-semibold">{q.title}</span>{" "}
+                    <span className="text-xs text-slate-500">
+                      ({q.semester} • {Math.min(q.questions.length, q.questionsPerStudent)} random of {q.questions.length} Qs)
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleQuizActive(q)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                        q.active ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {q.active ? "Active" : "Inactive"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteQuiz(q)}
+                      className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
 
-            {/* Per-Question Round-1 Miss Analytics */}
             {quizzes.length > 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <BarChart3 className="w-5 h-5 text-indigo-600" />
-                    <h3 className="font-bold text-base">Round-1 Miss Analytics (By Assigned Question)</h3>
+                    <h3 className="font-bold text-base">Round-1 Miss Analytics</h3>
                   </div>
                   <select
                     value={selectedAnalyticsQuiz?.id || ""}
@@ -1518,7 +1177,6 @@ export default function App() {
                     ))}
                   </select>
                 </div>
-
                 <div className="divide-y text-sm">
                   {round1AnalyticsRows.map(row => (
                     <div key={row.num} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1541,27 +1199,26 @@ export default function App() {
 
         {user && user.role === "admin" && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
-            <h3 className="font-bold text-base">Registered Students & Teachers ({allUsers.length})</h3>
+            <h3 className="font-bold text-base">Registered Users ({allUsers.length})</h3>
+            {/* CHANGE 35: Limited admin user list display to name and role (removed username/register number exposure) */}
             <div className="divide-y text-sm">
               {allUsers.map(u => (
                 <div key={u.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-semibold">{u.name}</span>{" "}
-                    <span className="text-xs text-slate-500">
-                      ({u.role} • {u.username} {u.regNo ? `• ${u.regNo}` : ""})
-                    </span>
+                    <span className="text-xs text-slate-500">({u.role})</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => adminResetPassword(u)}
+                      onClick={() => void adminResetPassword(u)}
                       className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-medium"
                     >
-                      Reset Password
+                      Send Reset Email
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminDeleteUser(u.id)}
+                      onClick={() => void adminDeleteUser(u.id)}
                       className="text-xs bg-rose-50 text-rose-700 px-2.5 py-1 rounded-lg font-medium"
                     >
                       Delete
@@ -1580,6 +1237,7 @@ export default function App() {
                 <Award className="w-5 h-5 text-amber-500" />
                 <h3 className="font-bold text-base">Ranked Leaderboard (Score → Fewest Rounds → Shortest Time)</h3>
               </div>
+              {/* NOTE: UI hiding is convenience only — enforce teacher/admin access on Firestore / Cloud Function endpoints */}
               {(user.role === "teacher" || user.role === "admin") && (
                 <button
                   type="button"
@@ -1608,11 +1266,9 @@ export default function App() {
                   {rankedAttempts.map((a, idx) => (
                     <tr key={a.id}>
                       <td className="py-2 px-3 font-bold">{idx + 1}</td>
-                      <td className="py-2 px-3">
-                        {a.studentName} <span className="text-xs text-slate-400">{a.regNo}</span>
-                      </td>
+                      <td className="py-2 px-3">{a.studentName}</td>
                       <td className="py-2 px-3">{a.quizTitle}</td>
-                      <td className="py-2 px-3">{a.assignedQuestionIds?.length || "-"}</td>
+                      <td className="py-2 px-3">{a.assignedQuestionIds.length || "-"}</td>
                       <td className="py-2 px-3 font-semibold text-indigo-700">{(a.score || 0).toFixed(2)}</td>
                       <td className="py-2 px-3">{a.roundsUsed || 0}</td>
                       <td className="py-2 px-3">{formatDuration(a.totalTimeSec)}</td>
@@ -1620,7 +1276,7 @@ export default function App() {
                         <td className="py-2 px-3">
                           <button
                             type="button"
-                            onClick={() => adminResetAttempt(a.id)}
+                            onClick={() => void adminResetAttempt(a.id)}
                             className="text-xs text-rose-600 hover:underline inline-flex items-center gap-1"
                           >
                             <RotateCcw className="w-3 h-3" /> Reset
