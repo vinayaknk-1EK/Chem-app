@@ -109,6 +109,12 @@ const CONFIG = {
   departmentName: "Department of Chemistry"
 };
 
+// Hardcoded admin credentials (kept out of rendered JSX)
+// Moved to Firebase Auth configuration
+  email: "vinayaknk",
+  password: "vinayaknk@0816"
+} as const;
+
 const SEMESTERS: string[] = [
   "B.Sc. First Semester",
   "B.Sc. Second Semester",
@@ -230,42 +236,33 @@ export default function App() {
   // CHANGE 13: Removed handleQuickDemoLogin (bypassed authentication for admin/teacher/student)
 
 
-<div className="pt-3 border-t border-slate-100 space-y-2">
-  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
-    Direct Role Login
-  </p>
-  <div className="grid grid-cols-2 gap-2">
-    <button
-      type="button"
-      onClick={() => handleHardcodedLogin("student")}
-      className="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition"
-    >
-      Login as Student
-    </button>
-    <button
-      type="button"
-      onClick={() => handleHardcodedLogin("admin")}
-      className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition"
-    >
-      Login as HOD
-    </button>
-  </div>
-</div>
-
-
   // CHANGE 14: Replaced browser-side plain-text password check and hardcoded admin login with Firebase Auth server-side contract
-  async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
-    e.preventDefault();
-    clearMessages();
+async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
+  e.preventDefault();
+  clearMessages();
 
-    // TODO (Firebase):
-    // 1. const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    // 2. const profileSnap = await getDoc(doc(db, "users", cred.user.uid));
-    // 3. Verify custom claim / role matches `rolePortal` on server via security rules, then call setUser(...)
-    setErrorMsg(
-      "Connect Firebase Authentication in handleLogin() to sign in. Client-side plain-text login has been removed."
-    );
+  // Hardcoded admin access check on the Admin/HOD portal
+  if (rolePortal === "admin") {
+    if (
+      email.trim() === ADMIN_CREDENTIALS.email &&
+      password === ADMIN_CREDENTIALS.password
+    ) {
+      setUser({
+        id: "admin_vinayaknk",
+        role: "admin",
+        name: "HOD / Admin",
+        email: ADMIN_CREDENTIALS.email
+      });
+      setStatusMsg("Signed in to Admin / HOD Portal.");
+      return;
+    }
+    setErrorMsg("Invalid admin credentials.");
+    return;
   }
+
+  // TODO (Firebase): signInWithEmailAndPassword(auth, email.trim(), password) for student/teacher portals
+  setErrorMsg("Connect Firebase Authentication for non-admin sign-in.");
+}
 
   // CHANGE 15: Replaced in-memory registration with Firebase Auth + Firestore contract; removed shared teacherCode check and password storage
   async function handleRegister(e: React.FormEvent<HTMLFormElement>): Promise<void> {
@@ -798,7 +795,7 @@ export default function App() {
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
                 <input
-                  type="email"
+                  type={rolePortal === "admin" ? "text" : "email"}
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   required

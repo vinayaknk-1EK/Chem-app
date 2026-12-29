@@ -1,0 +1,7 @@
+/*!
+ * SPA Fallback - serves index.html for all unknown routes
+ */
+/**
+ * Serves index.html for all client-side routes that are not caught by a server.
+ */
+** /index.html  200
