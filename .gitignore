@@ -12,7 +12,7 @@ dist/
 dist-ssr
 *.local
 firebase_rules
-firebase/
+.firebase/
 .env*.local
 .env.local
 

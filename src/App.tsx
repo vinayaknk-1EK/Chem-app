@@ -21,7 +21,7 @@ import {
   CheckSquare,
   FlaskConical
 } from "lucide-react";
-
+ 
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -33,18 +33,18 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
-  updateDoc,
   deleteDoc,
   onSnapshot,
   query,
   where
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
-
+ 
 // CHANGE 3: Added TypeScript interfaces so useState(null), useState([]), and all function params are strictly typed
 export type UserRole = "student" | "teacher" | "admin";
-
+ 
 export interface AppUser {
   id: string;
   role: UserRole;
@@ -54,7 +54,7 @@ export interface AppUser {
   semester?: string;
   academicYear?: string;
 }
-
+ 
 export interface QuestionPublic {
   id: string;
   question: string;
@@ -62,13 +62,13 @@ export interface QuestionPublic {
   difficulty: "Easy" | "Moderate" | "Difficult";
   topic?: string;
 }
-
+ 
 export interface BankQuestionDraft extends QuestionPublic {
   verified: boolean;
   // Draft-only answer key held temporarily while a teacher authors a question before uploading to a server-only keys collection
   correctIndex: number;
 }
-
+ 
 export interface Quiz {
   id: string;
   title: string;
@@ -81,7 +81,7 @@ export interface Quiz {
   createdAt: number;
   questions: QuestionPublic[];
 }
-
+ 
 export interface Attempt {
   id: string;
   studentId: string;
@@ -103,17 +103,17 @@ export interface Attempt {
   serverStartedAt?: number;
   serverExpiresAt?: number;
 }
-
+ 
 export interface ShuffledOption {
   text: string;
   origIdx: number;
 }
-
+ 
 export interface SessionQuestion extends QuestionPublic {
   shuffledOptions: ShuffledOption[];
   selectedOrigIdx: number | null;
 }
-
+ 
 export interface ActiveSession {
   attemptId: string;
   quiz: Quiz;
@@ -122,21 +122,13 @@ export interface ActiveSession {
   serverExpiresAt: number;
   questions: SessionQuestion[];
 }
-
+ 
 // CHANGE 4: Removed hardcoded secrets (teacherCode, adminDefaultUser, adminDefaultPass) from client CONFIG
 const CONFIG = {
   collegeName: "Government Arts and Science College, Karwar",
   departmentName: "Department of Chemistry"
 };
-
-// Hardcoded admin credentials (kept out of rendered JSX)
-// Moved to Firebase Auth configuration
-
-const ADMIN_CREDENTIALS = {
-  email: "vinayaknk",
-  password: "vinayaknk@0816"
-} as const;
-
+ 
 const SEMESTERS: string[] = [
   "B.Sc. First Semester",
   "B.Sc. Second Semester",
@@ -145,13 +137,13 @@ const SEMESTERS: string[] = [
   "B.Sc. Fifth Semester",
   "B.Sc. Sixth Semester"
 ];
-
+ 
 const ACADEMIC_YEARS: string[] = ["2026-27", "2027-28", "2028-29", "2029-30", "2030-31"];
-
+ 
 const ROUND_MARKS: Record<number, number> = { 1: 1.0, 2: 0.75, 3: 0.5, 4: 0.25 };
-
+ 
 // CHANGE 5: Removed INITIAL_QUIZZES (and embedded correctIndex answer keys), INITIAL_USERS (and plaintext passwords), INITIAL_ATTEMPTS, and CHEMISTRY_BANK_TEMPLATES — load live data from Firestore instead.
-
+ 
 // CHANGE 6: Added generic type parameter <T> to shuffleArray
 function shuffleArray<T>(list: T[]): T[] {
   const copy = [...list];
@@ -161,7 +153,7 @@ function shuffleArray<T>(list: T[]): T[] {
   }
   return copy;
 }
-
+ 
 // CHANGE 7: Added explicit number parameter type to formatDuration
 function formatDuration(totalSeconds: number): string {
   const secs = Math.max(0, Math.floor(totalSeconds || 0));
@@ -169,7 +161,7 @@ function formatDuration(totalSeconds: number): string {
   const s = secs % 60;
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
-
+ 
 // CHANGE 8: Added CSV formula-injection neutralization (=, +, -, @) for exported cells
 function sanitizeCsvCell(value: unknown): string {
   const raw = String(value ?? "");
@@ -177,33 +169,33 @@ function sanitizeCsvCell(value: unknown): string {
   const safe = /^[=+\-@\t\r]/.test(escaped) ? `'${escaped}` : escaped;
   return `"${safe}"`;
 }
-
+ 
 export default function App() {
   // CHANGE 9: Added explicit TypeScript types to all useState hooks (fixes never / null inference errors)
   const [rolePortal, setRolePortal] = useState<UserRole>("student");
   const [user, setUser] = useState<AppUser | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
-
+ 
   // Auth / Registration states
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [showPass, setShowPass] = useState<boolean>(false);
-
+ 
   // Student registration fields
   const [fullName, setFullName] = useState<string>("");
   const [regNo, setRegNo] = useState<string>("");
   const [semester, setSemester] = useState<string>(SEMESTERS[0]);
   const [academicYear, setAcademicYear] = useState<string>(ACADEMIC_YEARS[0]);
-
+ 
   // CHANGE 10: Removed adminPassword, otpSent, otpInput, and showOtpBox states (use Firebase Auth password reset email instead)
-
+ 
   // App state (to be hydrated from Firestore via onSnapshot / Cloud Functions)
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [allUsers, setAllUsers] = useState<AppUser[]>([]);
-
+ 
   // Teacher manual question bank state
   const [quizTitle, setQuizTitle] = useState<string>("");
   const [quizTopic, setQuizTopic] = useState<string>("");
@@ -215,15 +207,15 @@ export default function App() {
   const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(3);
   const [verifiedBank, setVerifiedBank] = useState<BankQuestionDraft[]>([]);
   const [analyticsQuizId, setAnalyticsQuizId] = useState<string>("");
-
+ 
   // Active Quiz Session state
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null);
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [tabSwitches, setTabSwitches] = useState<number>(0);
   const [submitting, setSubmitting] = useState<boolean>(false);
-
+ 
 const [authLoading, setAuthLoading] = useState<boolean>(true);
-
+ 
 useEffect(() => {
   const unsub = onAuthStateChanged(auth, async fbUser => {
     try {
@@ -241,8 +233,8 @@ useEffect(() => {
   });
   return () => unsub();
 }, []);
-
-
+ 
+ 
   useEffect(() => {
     if (!activeSession) return;
     const handleVisibility = () => {
@@ -253,7 +245,7 @@ useEffect(() => {
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [activeSession]);
-
+ 
   // CHANGE 11: Separated countdown tick from auto-submit so submitCurrentRound never runs inside a state updater (prevents double-submit)
   useEffect(() => {
     if (!activeSession) return;
@@ -263,94 +255,48 @@ useEffect(() => {
     }, 1000);
     return () => clearInterval(interval);
   }, [activeSession]);
-
+ 
   // CHANGE 12: Separate useEffect watches timeLeft and triggers submission exactly once when timer reaches 0
   useEffect(() => {
     if (!activeSession || submitting || timeLeft > 0) return;
     void submitCurrentRound(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft, activeSession, submitting]);
-
+ 
   function clearMessages(): void {
     setErrorMsg("");
     setStatusMsg("");
   }
-
+ 
   // CHANGE 13: Removed handleQuickDemoLogin (bypassed authentication for admin/teacher/student)
-
-
-  // CHANGE 14: Replaced browser-side plain-text password check and hardcoded admin login with Firebase Auth server-side contract
-async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
+ 
+ 
+  async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
   e.preventDefault();
   clearMessages();
-
-  // Hardcoded admin access check on the Admin/HOD portal
-  if (rolePortal === "admin") {
-    if (
-      email.trim() === ADMIN_CREDENTIALS.email &&
-      password === ADMIN_CREDENTIALS.password
-    ) {
-      setUser({
-        id: "admin_vinayaknk",
-        role: "admin",
-        name: "HOD / Admin",
-        email: ADMIN_CREDENTIALS.email
-      });
-      setStatusMsg("Signed in to Admin / HOD Portal.");
-      return;
-    }
-    setErrorMsg("Invalid admin credentials.");
-    return;
-  }
-
-  // TODO (Firebase): signInWithEmailAndPassword(auth, email.trim(), password) for student/teacher portals
-  // setErrorMsg("Connect Firebase Authentication for non-admin sign-in.");
-}
-async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
-  e.preventDefault();
-  clearMessages();
-
+ 
   const normalizedEmail = email.trim();
-
-  // Keep hardcoded Admin/HOD portal check working as requested
-  if (rolePortal === "admin") {
-    if (
-      normalizedEmail === ADMIN_CREDENTIALS.email &&
-      password === ADMIN_CREDENTIALS.password
-    ) {
-      setUser({
-        id: "admin_vinayaknk",
-        role: "admin",
-        name: "HOD / Admin",
-        email: ADMIN_CREDENTIALS.email
-      });
-      setStatusMsg("Signed in to Admin / HOD Portal.");
-      return;
-    }
-    setErrorMsg("Invalid admin credentials.");
-    return;
-  }
-
+ 
   try {
     const cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
     const uid = cred.user.uid;
     const profileSnap = await getDoc(doc(db, "users", uid));
-
+ 
     if (!profileSnap.exists()) {
       await signOut(auth);
       setErrorMsg("Account profile not found in Firestore (users/" + uid + "). Contact your department admin.");
       return;
     }
-
+ 
     const profile = profileSnap.data() as Omit<AppUser, "id">;
-
+ 
     // Prevent logging into the wrong portal (e.g., teacher credentials on student tab)
     if (profile.role !== rolePortal) {
       await signOut(auth);
       setErrorMsg(`This account is registered as "${profile.role}". Switch to the ${profile.role} portal to sign in.`);
       return;
     }
-
+ 
     const appUser: AppUser = {
       id: uid,
       role: profile.role,
@@ -360,7 +306,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       semester: profile.semester,
       academicYear: profile.academicYear
     };
-
+ 
     setUser(appUser);
     setPassword("");
     setStatusMsg(`Signed in to ${rolePortal === "teacher" ? "Teacher" : "Student"} Portal.`);
@@ -381,44 +327,63 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     }
   }
 }
-
-
+ 
+ 
   // CHANGE 15: Replaced in-memory registration with Firebase Auth + Firestore contract; removed shared teacherCode check and password storage
   async function handleRegister(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     clearMessages();
-
+ 
     if (rolePortal === "teacher") {
       setErrorMsg("Teacher accounts must be created or approved by an Admin/HOD on the server.");
       return;
     }
-
+ 
     if (!fullName.trim() || !regNo.trim() || !email.trim() || password.length < 6) {
       setErrorMsg("Please fill all required student fields and use a password of at least 6 characters.");
       return;
     }
-
-    // TODO (Firebase):
-    // 1. const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    // 2. Use cred.user.uid (NOT regNo) as the document ID in `users/{uid}` without saving password.
-    // 3. Enforce unique regNo and email across all users via Firestore / Cloud Function.
-    setErrorMsg(
-      "Connect Firebase Authentication + Firestore in handleRegister() to complete student registration."
-    );
+ 
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const profile = {
+        role: "student" as const,
+        name: fullName.trim(),
+        email: email.trim(),
+        regNo: regNo.trim().toUpperCase(),
+        semester,
+        academicYear
+      };
+      await setDoc(doc(db, "users", cred.user.uid), profile);
+      setUser({ id: cred.user.uid, ...profile });
+      setPassword("");
+      setStatusMsg("One-time student registration complete.");
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? "";
+      if (code === "auth/email-already-in-use") {
+        setErrorMsg("That email is already registered. Try logging in instead.");
+      } else if (code === "auth/invalid-email") {
+        setErrorMsg("Enter a valid email address.");
+      } else if (code === "auth/weak-password") {
+        setErrorMsg("Password must be at least 6 characters.");
+      } else {
+        setErrorMsg("Registration failed. Please try again.");
+      }
+    }
   }
-
+ 
   // CHANGE 16: Removed handleSendAdminOtp and handleVerifyAdminOtp (client-side OTP display and reset to default password)
-
+ 
   // CHANGE 17: Replaced hardcoded CHEMISTRY_BANK_TEMPLATES "AI" generator with manual teacher question authoring (or server-side AI Cloud Function call)
   function handleAddDraftQuestion(e: React.FormEvent<HTMLFormElement>): void {
     e.preventDefault();
     clearMessages();
-
+ 
     if (!quizTopic.trim() || !draftQuestion.trim() || draftOptions.some(o => !o.trim())) {
       setErrorMsg("Enter a topic, question text, and all 4 options.");
       return;
     }
-
+ 
     const newItem: BankQuestionDraft = {
       id: `q_${Date.now()}`,
       topic: quizTopic.trim(), // CHANGE 18: Store topic as its own field instead of prefixing question text
@@ -428,30 +393,30 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       difficulty: draftDifficulty,
       verified: true
     };
-
+ 
     // CHANGE 19: Compute next bank and next questionsPerStudent before calling either setter (fixes nested setState)
     const nextBank = [...verifiedBank, newItem];
     const nextVerifiedCount = nextBank.filter(q => q.verified).length;
     setVerifiedBank(nextBank);
     setQuestionsPerStudent(Math.max(1, Math.min(nextVerifiedCount, questionsPerStudent || nextVerifiedCount)));
-
+ 
     setDraftQuestion("");
     setDraftOptions(["", "", "", ""]);
     setDraftCorrectIndex(0);
     setStatusMsg("Added question to your draft bank. Review and verify before publishing.");
   }
-
+ 
   function toggleVerifyQuestion(qId: string): void {
     const nextBank = verifiedBank.map(q => (q.id === qId ? { ...q, verified: !q.verified } : q));
     const nextVerifiedCount = nextBank.filter(q => q.verified).length;
     setVerifiedBank(nextBank);
     setQuestionsPerStudent(curr => Math.max(1, Math.min(curr, Math.max(1, nextVerifiedCount))));
   }
-
+ 
   function updateBankQuestionText(qId: string, text: string): void {
     setVerifiedBank(prev => prev.map(q => (q.id === qId ? { ...q, question: text } : q)));
   }
-
+ 
   // CHANGE 20: Fixed nested setQuestionsPerStudent call inside setVerifiedBank updater
   function removeBankQuestion(qId: string): void {
     const nextBank = verifiedBank.filter(q => q.id !== qId);
@@ -459,26 +424,26 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     setVerifiedBank(nextBank);
     setQuestionsPerStudent(curr => Math.max(1, Math.min(curr, Math.max(1, verifiedLen))));
   }
-
-  // CHANGE 21: Separated public quiz questions from answer keys (correctIndex) and set createdByUid from verified auth user
+ 
+  // Quiz is public to signed-in users; answer keys are write-only for teachers (see firestore_rules)
   async function handlePublishQuiz(): Promise<void> {
     clearMessages();
     if (!user || user.role !== "teacher") {
       setErrorMsg("Only authenticated teachers can publish quizzes.");
       return;
     }
-
+ 
     const approvedQuestions = verifiedBank.filter(q => q.verified);
     if (!quizTitle.trim() || approvedQuestions.length === 0) {
       setErrorMsg("Enter a quiz title and verify at least 1 question before publishing.");
       return;
     }
-
+ 
     const perStudent = Math.max(
       1,
       Math.min(approvedQuestions.length, Number(questionsPerStudent) || approvedQuestions.length)
     );
-
+ 
     const quizId = `quiz_${Date.now()}`;
     const publicQuestions: QuestionPublic[] = approvedQuestions.map(q => ({
       id: q.id,
@@ -487,13 +452,12 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       options: q.options,
       difficulty: q.difficulty
     }));
-
-    // Server-only payload: store answer keys in a separate collection readable only by teachers/Cloud Functions
-    // const answerKeys = approvedQuestions.reduce<Record<string, number>>((acc, q) => {
-    //   acc[q.id] = q.correctIndex;
-    //   return acc;
-    // }, {});
-
+ 
+    const answerKeys: Record<string, number> = {};
+    approvedQuestions.forEach(q => {
+      answerKeys[q.id] = q.correctIndex;
+    });
+ 
     const newQuiz: Quiz = {
       id: quizId,
       title: quizTitle.trim(),
@@ -501,25 +465,29 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       semester: quizSemester,
       questionsPerStudent: perStudent,
       active: true,
-      // TODO (Firebase): overwrite createdByUid on the server from request.auth.uid
       createdByUid: user.id,
       createdByName: user.name,
       createdAt: Date.now(),
       questions: publicQuestions
     };
-
-    // TODO (Firebase): write `quizzes/{quizId}` (without correctIndex) and `quizAnswerKeys/{quizId}` in a batched write / Cloud Function
-    setQuizzes(prev => [newQuiz, ...prev]);
+ 
+    try {
+      // Quiz first: the answer-key rule checks that this quiz exists and belongs to the teacher
+      await setDoc(doc(db, "quizzes", quizId), newQuiz);
+      await setDoc(doc(db, "quizAnswerKeys", quizId), { keys: answerKeys });
+    } catch {
+      setErrorMsg("Could not publish the quiz. Check your connection and try again.");
+      return;
+    }
+ 
     setQuizTitle("");
     setQuizTopic("");
     setVerifiedBank([]);
     setQuestionsPerStudent(3);
     setAnalyticsQuizId(quizId);
-    setStatusMsg(
-      `Prepared "${newQuiz.title}" with ${publicQuestions.length} public questions (answer keys separated for server-only storage).`
-    );
+    setStatusMsg(`Published "${newQuiz.title}" with ${publicQuestions.length} questions.`);
   }
-
+ 
   // CHANGE 22: Added client-side ownership check (must also be enforced in Firestore security rules)
   function toggleQuizActive(quiz: Quiz): void {
     if (!user || (user.role !== "admin" && quiz.createdByUid !== user.id)) {
@@ -528,7 +496,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     }
     setQuizzes(prev => prev.map(q => (q.id === quiz.id ? { ...q, active: !q.active } : q)));
   }
-
+ 
   // CHANGE 23: Added client-side ownership check (must also be enforced in Firestore security rules)
   function deleteQuiz(quiz: Quiz): void {
     if (!user || (user.role !== "admin" && quiz.createdByUid !== user.id)) {
@@ -537,7 +505,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     }
     setQuizzes(prev => prev.filter(q => q.id !== quiz.id));
   }
-
+ 
   // CHANGE 24: Built attemptId from verified Firebase uid, stripped correctIndex from active questions, and used serverExpiresAt contract
   async function startOrResumeQuiz(quiz: Quiz): Promise<void> {
     clearMessages();
@@ -545,30 +513,30 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       setErrorMsg("Sign in to start a quiz.");
       return;
     }
-
+ 
     const bank = quiz.questions || [];
     if (bank.length === 0) {
       setErrorMsg("This quiz has no questions available.");
       return;
     }
-
+ 
     // Attempt ID uses verified user.id (Firebase Auth UID)
     const attemptId = `${user.id}_${quiz.id}`;
     const existing = attempts.find(a => a.id === attemptId);
-
+ 
     if (existing?.completed) {
       setStatusMsg(`You have already completed "${quiz.title}" with score ${existing.score.toFixed(2)}.`);
       return;
     }
-
+ 
     const sampleCount = Math.max(1, Math.min(bank.length, quiz.questionsPerStudent || bank.length));
     const sampledIds = existing?.assignedQuestionIds?.length
       ? existing.assignedQuestionIds
       : shuffleArray(bank.map(q => q.id)).slice(0, sampleCount);
-
+ 
     const pendingIds = existing?.pendingQuestionIds?.length ? existing.pendingQuestionIds : sampledIds;
     const roundNum = existing?.currentRound || 1;
-
+ 
     // Only public question text and options are sent to the browser (no correctIndex)
     const roundQuestions: SessionQuestion[] = shuffleArray(
       bank.filter(q => sampledIds.includes(q.id) && pendingIds.includes(q.id))
@@ -577,11 +545,11 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       shuffledOptions: shuffleArray(q.options.map((text, origIdx) => ({ text, origIdx }))),
       selectedOrigIdx: null
     }));
-
+ 
     // TODO (Firebase Cloud Function): create/resume attempt on server and return serverStartedAt & serverExpiresAt
     const durationSec = roundQuestions.length * 60;
     const serverExpiresAt = Date.now() + durationSec * 1000;
-
+ 
     const attemptData: Attempt = existing ?? {
       id: attemptId,
       studentId: user.id,
@@ -603,7 +571,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       serverStartedAt: Date.now(),
       serverExpiresAt
     };
-
+ 
     setTabSwitches(0);
     setTimeLeft(durationSec);
     setActiveSession({
@@ -615,7 +583,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       questions: roundQuestions
     });
   }
-
+ 
   function selectAnswer(qIdx: number, origIdx: number): void {
     setActiveSession(prev => {
       if (!prev) return null;
@@ -624,12 +592,12 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       return { ...prev, questions: updated };
     });
   }
-
+ 
   // CHANGE 25: Removed client-side grading, scoring, and elapsed-time calculation — send selected answers to a Cloud Function instead
   async function submitCurrentRound(timedOut = false): Promise<void> {
     if (!activeSession || submitting) return;
     setSubmitting(true);
-
+ 
     try {
       const payload = {
         attemptId: activeSession.attemptId,
@@ -643,7 +611,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
           selectedOrigIdx: q.selectedOrigIdx
         }))
       };
-
+ 
       // TODO (Firebase Cloud Function):
       // const res = await httpsCallable(functions, "gradeQuizRound")(payload);
       // Server validates timer against serverExpiresAt, compares answers against `quizAnswerKeys/{quizId}`,
@@ -657,12 +625,12 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       setSubmitting(false);
     }
   }
-
+ 
   const selectedAnalyticsQuiz = useMemo<Quiz | null>(
     () => quizzes.find(q => q.id === analyticsQuizId) || quizzes[0] || null,
     [quizzes, analyticsQuizId]
   );
-
+ 
   const round1AnalyticsRows = useMemo(() => {
     if (!selectedAnalyticsQuiz) return [];
     const quizAttempts = attempts.filter(a => a.quizId === selectedAnalyticsQuiz.id);
@@ -681,7 +649,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       };
     });
   }, [selectedAnalyticsQuiz, attempts]);
-
+ 
   const rankedAttempts = useMemo(() => {
     return [...attempts].sort((a, b) => {
       if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
@@ -689,14 +657,14 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       return (a.totalTimeSec || 999999) - (b.totalTimeSec || 999999);
     });
   }, [attempts]);
-
+ 
   // CHANGE 26: Neutralized CSV formula injection (=, +, -, @) and minimized exported columns
   function exportLeaderboardCsv(): void {
     if (!user || (user.role !== "teacher" && user.role !== "admin")) {
       setErrorMsg("Only teachers and admins can export leaderboard data.");
       return;
     }
-
+ 
     const headers = ["Rank", "Student Name", "Register No", "Quiz", "Score", "Rounds Used", "Total Time (sec)"];
     const rows = rankedAttempts.map((a, idx) => [
       idx + 1,
@@ -707,7 +675,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
       a.roundsUsed || 0,
       a.totalTimeSec || 0
     ]);
-
+ 
     const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -718,23 +686,29 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     URL.revokeObjectURL(url);
     setStatusMsg("Exported sanitized leaderboard CSV.");
   }
-
-  // CHANGE 27: Replaced register-number password reset with Firebase password reset email contract
+ 
   async function adminResetPassword(targetUser: AppUser): Promise<void> {
     if (!user || user.role !== "admin") return;
-    // TODO (Firebase): await sendPasswordResetEmail(auth, targetUser.email);
-    setStatusMsg(`TODO: Send Firebase password reset email to ${targetUser.email}.`);
+    try {
+      await sendPasswordResetEmail(auth, targetUser.email);
+      setStatusMsg(`Password reset email sent to ${targetUser.email}.`);
+    } catch {
+      setErrorMsg("Could not send the reset email. Check the address and try again.");
+    }
   }
-
-  // CHANGE 28: adminDeleteUser now also removes the deleted user's attempts (must be enforced in Cloud Function / Firestore)
+ 
   async function adminDeleteUser(userId: string): Promise<void> {
     if (!user || user.role !== "admin") return;
-    // TODO (Firebase Cloud Function): delete Auth user, `users/{userId}`, and all `attempts` where studentId == userId
-    setAllUsers(prev => prev.filter(u => u.id !== userId));
-    setAttempts(prev => prev.filter(a => a.studentId !== userId));
-    setStatusMsg("Removed user and associated attempts (connect Cloud Function to persist).");
+    try {
+      const userAttempts = await getDocs(query(collection(db, "attempts"), where("studentId", "==", userId)));
+      await Promise.all(userAttempts.docs.map(d => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, "users", userId));
+      setStatusMsg("User profile and attempts deleted. Remove their sign-in account in the Firebase Console (Authentication).");
+    } catch {
+      setErrorMsg("Could not delete the user. Try again.");
+    }
   }
-
+ 
   useEffect(() => {
   if (!user) {
     setQuizzes([]);
@@ -742,44 +716,47 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     setAllUsers([]);
     return;
   }
-
+ 
   const unsubQuizzes = onSnapshot(collection(db, "quizzes"), snap => {
     setQuizzes(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Quiz, "id">) })));
   });
-
+ 
   const attemptsQuery =
     user.role === "student"
       ? query(collection(db, "attempts"), where("studentId", "==", user.id))
       : collection(db, "attempts");
-
+ 
   const unsubAttempts = onSnapshot(attemptsQuery, snap => {
     setAttempts(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Attempt, "id">) })));
   });
-
+ 
   const unsubUsers =
     user.role === "admin"
       ? onSnapshot(collection(db, "users"), snap => {
           setAllUsers(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<AppUser, "id">) })));
         })
       : () => {};
-
+ 
   return () => {
     unsubQuizzes();
     unsubAttempts();
     unsubUsers();
   };
 }, [user]);
-
-
+ 
+ 
   async function adminResetAttempt(attemptId: string): Promise<void> {
     if (!user || user.role !== "admin") return;
-    // TODO (Firebase): await deleteDoc(doc(db, "attempts", attemptId));
-    setAttempts(prev => prev.filter(a => a.id !== attemptId));
-    setStatusMsg("Attempt reset (connect Firestore to persist).");
+    try {
+      await deleteDoc(doc(db, "attempts", attemptId));
+      setStatusMsg("Attempt reset.");
+    } catch {
+      setErrorMsg("Could not reset the attempt. Try again.");
+    }
   }
-
+ 
   const verifiedCount = verifiedBank.filter(q => q.verified).length;
-
+ 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-indigo-950 text-white shadow">
@@ -807,7 +784,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
           )}
         </div>
       </header>
-
+ 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         {statusMsg && (
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-start gap-2">
@@ -821,8 +798,8 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
             <span>{errorMsg}</span>
           </div>
         )}
-
-        {!user && (
+ 
+        {!user && !authLoading && (
           <div className="max-w-lg mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
             <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1 rounded-xl">
               <button
@@ -865,7 +842,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 <ShieldCheck className="w-4 h-4" /> Admin/HOD
               </button>
             </div>
-
+ 
             {rolePortal === "student" && (
               <div className="flex gap-4 border-b border-slate-200 pb-2 text-sm font-medium">
                 <button
@@ -884,7 +861,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 </button>
               </div>
             )}
-
+ 
             <form
               onSubmit={mode === "register" && rolePortal === "student" ? handleRegister : handleLogin}
               className="space-y-4"
@@ -946,7 +923,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   </div>
                 </>
               )}
-
+ 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
                 <input
@@ -959,7 +936,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   placeholder="user@example.com"
                 />
               </div>
-
+ 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Password</label>
                 <div className="relative">
@@ -983,7 +960,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   </button>
                 </div>
               </div>
-
+ 
               <button
                 type="submit"
                 className="w-full bg-indigo-700 hover:bg-indigo-800 text-white font-semibold py-2.5 rounded-xl text-sm"
@@ -991,12 +968,12 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 {mode === "register" && rolePortal === "student" ? "Complete Registration" : "Sign In"}
               </button>
             </form>
-
-
+ 
+ 
             {/* CHANGE 31: Removed "Instant 1-Click Demo Access" buttons and Admin OTP recovery box (with visible recovery email) */}
           </div>
         )}
-
+ 
         {user && activeSession && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
@@ -1019,7 +996,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 </div>
               </div>
             </div>
-
+ 
             <div className="space-y-6">
               {activeSession.questions.map((q, qIdx) => (
                 <div key={q.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
@@ -1049,7 +1026,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 </div>
               ))}
             </div>
-
+ 
             <div className="flex justify-end">
               <button
                 type="button"
@@ -1062,7 +1039,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
             </div>
           </div>
         )}
-
+ 
         {user && user.role === "student" && !activeSession && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
@@ -1076,7 +1053,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 Scoring: R1 = 1.00 • R2 = 0.75 • R3 = 0.50 • R4 = 0.25
               </div>
             </div>
-
+ 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {quizzes
                 .filter(q => q.active)
@@ -1085,7 +1062,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   const bankSize = quiz.questions.length;
                   const perStudent =
                     myAttempt?.assignedQuestionIds.length || Math.min(bankSize, quiz.questionsPerStudent || bankSize);
-
+ 
                   return (
                     <div
                       key={quiz.id}
@@ -1115,12 +1092,12 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
             </div>
           </div>
         )}
-
+ 
         {user && user.role === "teacher" && (
           <div className="space-y-6">
             <form onSubmit={handleAddDraftQuestion} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
               <h2 className="text-lg font-bold">Verified Question Bank (Teacher Authored)</h2>
-
+ 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* CHANGE 33: Added maxLength to quiz title and topic inputs */}
                 <input
@@ -1149,7 +1126,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   ))}
                 </select>
               </div>
-
+ 
               <div className="space-y-3 pt-2 border-t">
                 <input
                   value={draftQuestion}
@@ -1220,7 +1197,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                   Add Question to Bank
                 </button>
               </div>
-
+ 
               {verifiedBank.length > 0 && (
                 <div className="space-y-3 pt-4 border-t">
                   <p className="text-sm font-bold">
@@ -1274,7 +1251,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 </div>
               )}
             </form>
-
+ 
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
               <h3 className="font-bold text-base">Department Quizzes</h3>
               {quizzes.map(q => (
@@ -1309,7 +1286,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
                 </div>
               ))}
             </div>
-
+ 
             {quizzes.length > 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1348,7 +1325,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
             )}
           </div>
         )}
-
+ 
         {user && user.role === "admin" && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
             <h3 className="font-bold text-base">Registered Users ({allUsers.length})</h3>
@@ -1381,7 +1358,7 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
             </div>
           </div>
         )}
-
+ 
         {user && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
