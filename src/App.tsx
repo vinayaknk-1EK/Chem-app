@@ -22,6 +22,26 @@ import {
   FlaskConical
 } from "lucide-react";
 
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  sendPasswordResetEmail
+} from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  query,
+  where
+} from "firebase/firestore";
+import { auth, db } from "./firebase";
+
 // CHANGE 3: Added TypeScript interfaces so useState(null), useState([]), and all function params are strictly typed
 export type UserRole = "student" | "teacher" | "admin";
 
@@ -111,6 +131,8 @@ const CONFIG = {
 
 // Hardcoded admin credentials (kept out of rendered JSX)
 // Moved to Firebase Auth configuration
+
+const ADMIN_CREDENTIALS = {
   email: "vinayaknk",
   password: "vinayaknk@0816"
 } as const;
@@ -200,6 +222,27 @@ export default function App() {
   const [tabSwitches, setTabSwitches] = useState<number>(0);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+const [authLoading, setAuthLoading] = useState<boolean>(true);
+
+useEffect(() => {
+  const unsub = onAuthStateChanged(auth, async fbUser => {
+    try {
+      if (!fbUser) {
+        setUser(prev => (prev?.role === "admin" ? prev : null));
+        return;
+      }
+      const snap = await getDoc(doc(db, "users", fbUser.uid));
+      if (snap.exists()) {
+        setUser({ id: fbUser.uid, ...(snap.data() as Omit<AppUser, "id">) });
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  });
+  return () => unsub();
+}, []);
+
+
   useEffect(() => {
     if (!activeSession) return;
     const handleVisibility = () => {
@@ -261,8 +304,84 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
   }
 
   // TODO (Firebase): signInWithEmailAndPassword(auth, email.trim(), password) for student/teacher portals
-  setErrorMsg("Connect Firebase Authentication for non-admin sign-in.");
+  // setErrorMsg("Connect Firebase Authentication for non-admin sign-in.");
 }
+async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
+  e.preventDefault();
+  clearMessages();
+
+  const normalizedEmail = email.trim();
+
+  // Keep hardcoded Admin/HOD portal check working as requested
+  if (rolePortal === "admin") {
+    if (
+      normalizedEmail === ADMIN_CREDENTIALS.email &&
+      password === ADMIN_CREDENTIALS.password
+    ) {
+      setUser({
+        id: "admin_vinayaknk",
+        role: "admin",
+        name: "HOD / Admin",
+        email: ADMIN_CREDENTIALS.email
+      });
+      setStatusMsg("Signed in to Admin / HOD Portal.");
+      return;
+    }
+    setErrorMsg("Invalid admin credentials.");
+    return;
+  }
+
+  try {
+    const cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+    const uid = cred.user.uid;
+    const profileSnap = await getDoc(doc(db, "users", uid));
+
+    if (!profileSnap.exists()) {
+      await signOut(auth);
+      setErrorMsg("Account profile not found in Firestore (users/" + uid + "). Contact your department admin.");
+      return;
+    }
+
+    const profile = profileSnap.data() as Omit<AppUser, "id">;
+
+    // Prevent logging into the wrong portal (e.g., teacher credentials on student tab)
+    if (profile.role !== rolePortal) {
+      await signOut(auth);
+      setErrorMsg(`This account is registered as "${profile.role}". Switch to the ${profile.role} portal to sign in.`);
+      return;
+    }
+
+    const appUser: AppUser = {
+      id: uid,
+      role: profile.role,
+      name: profile.name,
+      email: profile.email || cred.user.email || normalizedEmail,
+      regNo: profile.regNo,
+      semester: profile.semester,
+      academicYear: profile.academicYear
+    };
+
+    setUser(appUser);
+    setPassword("");
+    setStatusMsg(`Signed in to ${rolePortal === "teacher" ? "Teacher" : "Student"} Portal.`);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code ?? "";
+    if (
+      code === "auth/invalid-credential" ||
+      code === "auth/user-not-found" ||
+      code === "auth/wrong-password"
+    ) {
+      setErrorMsg("Invalid email or password.");
+    } else if (code === "auth/too-many-requests") {
+      setErrorMsg("Too many failed attempts. Wait a moment and try again.");
+    } else if (code === "auth/network-request-failed") {
+      setErrorMsg("Network error while contacting Firebase Authentication.");
+    } else {
+      setErrorMsg("Sign-in failed. Check your credentials and try again.");
+    }
+  }
+}
+
 
   // CHANGE 15: Replaced in-memory registration with Firebase Auth + Firestore contract; removed shared teacherCode check and password storage
   async function handleRegister(e: React.FormEvent<HTMLFormElement>): Promise<void> {
@@ -615,6 +734,42 @@ async function handleLogin(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     setAttempts(prev => prev.filter(a => a.studentId !== userId));
     setStatusMsg("Removed user and associated attempts (connect Cloud Function to persist).");
   }
+
+  useEffect(() => {
+  if (!user) {
+    setQuizzes([]);
+    setAttempts([]);
+    setAllUsers([]);
+    return;
+  }
+
+  const unsubQuizzes = onSnapshot(collection(db, "quizzes"), snap => {
+    setQuizzes(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Quiz, "id">) })));
+  });
+
+  const attemptsQuery =
+    user.role === "student"
+      ? query(collection(db, "attempts"), where("studentId", "==", user.id))
+      : collection(db, "attempts");
+
+  const unsubAttempts = onSnapshot(attemptsQuery, snap => {
+    setAttempts(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Attempt, "id">) })));
+  });
+
+  const unsubUsers =
+    user.role === "admin"
+      ? onSnapshot(collection(db, "users"), snap => {
+          setAllUsers(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<AppUser, "id">) })));
+        })
+      : () => {};
+
+  return () => {
+    unsubQuizzes();
+    unsubAttempts();
+    unsubUsers();
+  };
+}, [user]);
+
 
   async function adminResetAttempt(attemptId: string): Promise<void> {
     if (!user || user.role !== "admin") return;

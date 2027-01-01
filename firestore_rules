@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isStaff() {
+      return signedIn() && userRole() in ['teacher', 'admin'];
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'student';
+      allow update, delete: if signedIn() && userRole() == 'admin';
+    }
+
+    match /quizzes/{quizId} {
+      allow read: if signedIn();
+      allow create: if isStaff() && request.resource.data.createdByUid == request.auth.uid;
+      allow update, delete: if isStaff()
+        && (userRole() == 'admin' || resource.data.createdByUid == request.auth.uid);
+    }
+
+    match /attempts/{attemptId} {
+      allow read: if signedIn()
+        && (resource.data.studentId == request.auth.uid || isStaff());
+      allow create: if signedIn() && request.resource.data.studentId == request.auth.uid;
+      allow update: if signedIn()
+        && (resource.data.studentId == request.auth.uid || isStaff());
+      allow delete: if signedIn() && userRole() == 'admin';
+    }
+  }
+}
