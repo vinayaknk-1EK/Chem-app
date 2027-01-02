@@ -15,7 +15,7 @@ firebase_rules
 .firebase/
 .env*.local
 .env.local
-
+firebase.ts
 
 # Editor directories and files
 .vscode/*

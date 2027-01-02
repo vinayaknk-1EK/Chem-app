@@ -7,15 +7,28 @@ service cloud.firestore {
     function userRole() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
+    // A teacher gets staff powers only after an admin sets approved = true
+    function isApprovedTeacher() {
+      return userRole() == 'teacher'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('approved', false) == true;
+    }
     function isStaff() {
-      return signedIn() && userRole() in ['teacher', 'admin'];
+      return signedIn() && (userRole() == 'admin' || isApprovedTeacher());
     }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      // Self sign-up: a student profile, or a teacher profile that starts unapproved
       allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.role == 'student';
+        && (
+          (request.resource.data.role == 'student'
+            && request.resource.data.keys().hasOnly(['role', 'name', 'email', 'regNo', 'semester', 'academicYear']))
+          || (request.resource.data.role == 'teacher'
+            && request.resource.data.approved == false
+            && request.resource.data.keys().hasOnly(['role', 'name', 'email', 'approved']))
+        );
+      // Only the admin can approve teachers, change roles, or delete users
       allow update, delete: if signedIn() && userRole() == 'admin';
     }
 
@@ -63,6 +76,16 @@ service cloud.firestore {
           && (request.resource.data.selectedOrigIdx is int || request.resource.data.selectedOrigIdx == null);
         allow delete: if false;
       }
+    }
+
+    // Presence heartbeats: each user writes only their own, the admin reads them for the online dots
+    match /presence/{uid} {
+      allow read: if signedIn() && userRole() == 'admin';
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['lastSeen'])
+        && request.resource.data.lastSeen == request.time;
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
   }
 }

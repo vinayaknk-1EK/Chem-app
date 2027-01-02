@@ -29,6 +29,7 @@ import {
   signOut,
   sendPasswordResetEmail
 } from "firebase/auth";
+
 import {
   collection,
   doc,
@@ -38,8 +39,11 @@ import {
   deleteDoc,
   onSnapshot,
   query,
-  where
+  where,
+  serverTimestamp,
+  updateDoc,
 } from "firebase/firestore";
+
 import { auth, db } from "./firebase";
  
 // CHANGE 3: Added TypeScript interfaces so useState(null), useState([]), and all function params are strictly typed
@@ -53,6 +57,7 @@ export interface AppUser {
   regNo?: string;
   semester?: string;
   academicYear?: string;
+  approved?: boolean;
 }
  
 export interface QuestionPublic {
@@ -195,6 +200,7 @@ export default function App() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [allUsers, setAllUsers] = useState<AppUser[]>([]);
+  const [presence, setPresence] = useState<Record<string, number>>({});
  
   // Teacher manual question bank state
   const [quizTitle, setQuizTitle] = useState<string>("");
@@ -224,8 +230,7 @@ useEffect(() => {
         return;
       }
       const snap = await getDoc(doc(db, "users", fbUser.uid));
-      if (snap.exists()) {
-        setUser({ id: fbUser.uid, ...(snap.data() as Omit<AppUser, "id">) });
+      if (snap.exists() && (snap.data().role !== "teacher" || snap.data().approved === true)) {        setUser({ id: fbUser.uid, ...(snap.data() as Omit<AppUser, "id">) });
       }
     } finally {
       setAuthLoading(false);
@@ -289,6 +294,11 @@ useEffect(() => {
     }
  
     const profile = profileSnap.data() as Omit<AppUser, "id">;
+      if (profile.role === "teacher" && profile.approved !== true) {
+      await signOut(auth);
+      setErrorMsg("Your teacher account is waiting for Admin/HOD approval.");
+      return;
+    }
  
     // Prevent logging into the wrong portal (e.g., teacher credentials on student tab)
     if (profile.role !== rolePortal) {
@@ -309,8 +319,7 @@ useEffect(() => {
  
     setUser(appUser);
     setPassword("");
-    setStatusMsg(`Signed in to ${rolePortal === "teacher" ? "Teacher" : "Student"} Portal.`);
-  } catch (err: unknown) {
+    setStatusMsg(`Signed in to ${rolePortal === "teacher" ? "Teacher" : rolePortal === "admin" ? "Admin/HOD" : "Student"} Portal.`);  } catch (err: unknown) {
     const code = (err as { code?: string })?.code ?? "";
     if (
       code === "auth/invalid-credential" ||
@@ -333,19 +342,30 @@ useEffect(() => {
   async function handleRegister(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     clearMessages();
- 
-    if (rolePortal === "teacher") {
-      setErrorMsg("Teacher accounts must be created or approved by an Admin/HOD on the server.");
+
+    if (!fullName.trim() || !email.trim() || password.length < 6 || (rolePortal === "student" && !regNo.trim())) {
+      setErrorMsg("Please fill all required fields and use a password of at least 6 characters.");
       return;
     }
- 
-    if (!fullName.trim() || !regNo.trim() || !email.trim() || password.length < 6) {
-      setErrorMsg("Please fill all required student fields and use a password of at least 6 characters.");
-      return;
-    }
- 
+
     try {
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+
+      if (rolePortal === "teacher") {
+        await setDoc(doc(db, "users", cred.user.uid), {
+          role: "teacher",
+          name: fullName.trim(),
+          email: email.trim(),
+          approved: false
+        });
+        await signOut(auth);
+        setFullName("");
+        setPassword("");
+        setMode("login");
+        setStatusMsg("Teacher registration received. An Admin/HOD must approve your account before you can sign in.");
+        return;
+      }
+
       const profile = {
         role: "student" as const,
         name: fullName.trim(),
@@ -371,6 +391,7 @@ useEffect(() => {
       }
     }
   }
+  
  
   // CHANGE 16: Removed handleSendAdminOtp and handleVerifyAdminOtp (client-side OTP display and reset to default password)
  
@@ -708,43 +729,75 @@ useEffect(() => {
       setErrorMsg("Could not delete the user. Try again.");
     }
   }
- 
-  useEffect(() => {
+ // this the heart beat presence system for the admin to see who is online
+    useEffect(() => {
   if (!user) {
     setQuizzes([]);
     setAttempts([]);
     setAllUsers([]);
+    setPresence({});
     return;
   }
- 
+
   const unsubQuizzes = onSnapshot(collection(db, "quizzes"), snap => {
     setQuizzes(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Quiz, "id">) })));
   });
- 
+
   const attemptsQuery =
     user.role === "student"
       ? query(collection(db, "attempts"), where("studentId", "==", user.id))
       : collection(db, "attempts");
- 
+
   const unsubAttempts = onSnapshot(attemptsQuery, snap => {
     setAttempts(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Attempt, "id">) })));
   });
- 
+
   const unsubUsers =
     user.role === "admin"
       ? onSnapshot(collection(db, "users"), snap => {
           setAllUsers(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<AppUser, "id">) })));
         })
       : () => {};
- 
+
+  // Presence: every signed-in user sends a heartbeat; the admin reads them for the green dots
+  const presenceRef = doc(db, "presence", user.id);
+  const beat = (): void => {
+    setDoc(presenceRef, { lastSeen: serverTimestamp() }).catch(() => {});
+  };
+  beat();
+  const heartbeat = setInterval(beat, 60000);
+
+  const unsubPresence =
+    user.role === "admin"
+      ? onSnapshot(collection(db, "presence"), snap => {
+          const next: Record<string, number> = {};
+          snap.docs.forEach(d => {
+            const ts = d.data().lastSeen as { toMillis: () => number } | null | undefined;
+            if (ts) next[d.id] = ts.toMillis();
+          });
+          setPresence(next);
+        })
+      : () => {};
+
   return () => {
     unsubQuizzes();
     unsubAttempts();
     unsubUsers();
+    unsubPresence();
+    clearInterval(heartbeat);
+    deleteDoc(presenceRef).catch(() => {});
   };
 }, [user]);
  
- 
+   async function adminApproveTeacher(userId: string): Promise<void> {
+    if (!user || user.role !== "admin") return;
+    try {
+      await updateDoc(doc(db, "users", userId), { approved: true });
+      setStatusMsg("Teacher approved.");
+    } catch {
+      setErrorMsg("Could not approve the teacher. Try again.");
+    }
+  }
   async function adminResetAttempt(attemptId: string): Promise<void> {
     if (!user || user.role !== "admin") return;
     try {
@@ -842,8 +895,8 @@ useEffect(() => {
                 <ShieldCheck className="w-4 h-4" /> Admin/HOD
               </button>
             </div>
- 
-            {rolePortal === "student" && (
+
+            {rolePortal !== "admin" && (
               <div className="flex gap-4 border-b border-slate-200 pb-2 text-sm font-medium">
                 <button
                   type="button"
@@ -857,16 +910,16 @@ useEffect(() => {
                   onClick={() => setMode("register")}
                   className={mode === "register" ? "text-indigo-700 underline underline-offset-4" : "text-slate-500"}
                 >
-                  One-Time Student Registration
+                  One-Time {rolePortal === "teacher" ? "Teacher" : "Student"} Registration
                 </button>
               </div>
             )}
- 
+
             <form
-              onSubmit={mode === "register" && rolePortal === "student" ? handleRegister : handleLogin}
+              onSubmit={mode === "register" && rolePortal !== "admin" ? handleRegister : handleLogin}
               className="space-y-4"
             >
-              {mode === "register" && rolePortal === "student" && (
+              {mode === "register" && rolePortal !== "admin" && (
                 <>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
@@ -877,53 +930,57 @@ useEffect(() => {
                       required
                       maxLength={100}
                       className="w-full border rounded-lg px-3 py-2 text-sm"
-                      placeholder="Student full name"
+                      placeholder={rolePortal === "teacher" ? "Teacher full name" : "Student full name"}
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Register Number</label>
-                      <input
-                        value={regNo}
-                        onChange={e => setRegNo(e.target.value)}
-                        required
-                        maxLength={32}
-                        className="w-full border rounded-lg px-3 py-2 text-sm"
-                        placeholder="e.g. U18KC26S001"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
-                      <select
-                        value={semester}
-                        onChange={e => setSemester(e.target.value)}
-                        className="w-full border rounded-lg px-3 py-2 text-sm"
-                      >
-                        {SEMESTERS.map(s => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label>
-                    <select
-                      value={academicYear}
-                      onChange={e => setAcademicYear(e.target.value)}
-                      className="w-full border rounded-lg px-3 py-2 text-sm"
-                    >
-                      {ACADEMIC_YEARS.map(y => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {rolePortal === "student" && (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">Register Number</label>
+                          <input
+                            value={regNo}
+                            onChange={e => setRegNo(e.target.value)}
+                            required
+                            maxLength={32}
+                            className="w-full border rounded-lg px-3 py-2 text-sm"
+                            placeholder="e.g. U18KC26S001"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
+                          <select
+                            value={semester}
+                            onChange={e => setSemester(e.target.value)}
+                            className="w-full border rounded-lg px-3 py-2 text-sm"
+                          >
+                            {SEMESTERS.map(s => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label>
+                        <select
+                          value={academicYear}
+                          onChange={e => setAcademicYear(e.target.value)}
+                          className="w-full border rounded-lg px-3 py-2 text-sm"
+                        >
+                          {ACADEMIC_YEARS.map(y => (
+                            <option key={y} value={y}>
+                              {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
- 
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
                 <input
@@ -936,7 +993,7 @@ useEffect(() => {
                   placeholder="user@example.com"
                 />
               </div>
- 
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Password</label>
                 <div className="relative">
@@ -960,16 +1017,15 @@ useEffect(() => {
                   </button>
                 </div>
               </div>
- 
+
               <button
                 type="submit"
                 className="w-full bg-indigo-700 hover:bg-indigo-800 text-white font-semibold py-2.5 rounded-xl text-sm"
               >
-                {mode === "register" && rolePortal === "student" ? "Complete Registration" : "Sign In"}
+                {mode === "register" && rolePortal !== "admin" ? "Complete Registration" : "Sign In"}
               </button>
             </form>
- 
- 
+
             {/* CHANGE 31: Removed "Instant 1-Click Demo Access" buttons and Admin OTP recovery box (with visible recovery email) */}
           </div>
         )}
@@ -1328,34 +1384,58 @@ useEffect(() => {
  
         {user && user.role === "admin" && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
-            <h3 className="font-bold text-base">Registered Users ({allUsers.length})</h3>
-            {/* CHANGE 35: Limited admin user list display to name and role (removed username/register number exposure) */}
-            <div className="divide-y text-sm">
-              {allUsers.map(u => (
-                <div key={u.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-semibold">{u.name}</span>{" "}
-                    <span className="text-xs text-slate-500">({u.role})</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void adminResetPassword(u)}
-                      className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-medium"
-                    >
-                      Send Reset Email
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void adminDeleteUser(u.id)}
-                      className="text-xs bg-rose-50 text-rose-700 px-2.5 py-1 rounded-lg font-medium"
-                    >
-                      Delete
-                    </button>
-                  </div>
+            <h3 className="font-bold text-base">Registered Users</h3>
+            {(["student", "teacher"] as const).map(role => (
+              <details key={role} className="border border-slate-200 rounded-xl px-4 py-2">
+                <summary className="cursor-pointer font-semibold text-sm py-1">
+                  {role === "student" ? "Students" : "Teachers"} ({allUsers.filter(u => u.role === role).length})
+                </summary>
+                <div className="divide-y text-sm">
+                  {allUsers
+                    .filter(u => u.role === role)
+                    .sort((a, b) => Number(presence[b.id] > Date.now() - 150000) - Number(presence[a.id] > Date.now() - 150000))
+                    .map(u => (
+                      <div key={u.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          {presence[u.id] > Date.now() - 150000 && (
+                            <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-2" title="Online" />
+                          )}
+                          <span className="font-semibold">{u.name}</span>
+                          {u.regNo && <span className="text-xs text-slate-500 ml-2">{u.regNo}</span>}
+                                                    {u.role === "teacher" && u.approved !== true && (
+                            <span className="text-xs text-amber-600 ml-2">Pending approval</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                        {u.role === "teacher" && u.approved !== true && (
+                          <button
+                            type="button"
+                            onClick={() => void adminApproveTeacher(u.id)}
+                            className="text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-lg font-medium"
+                          >
+                            Approve
+                          </button>
+                        )}
+                          <button
+                            type="button"
+                            onClick={() => void adminResetPassword(u)}
+                            className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-medium"
+                          >
+                            Send Reset Email
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void adminDeleteUser(u.id)}
+                            className="text-xs bg-rose-50 text-rose-700 px-2.5 py-1 rounded-lg font-medium"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                 </div>
-              ))}
-            </div>
+              </details>
+            ))}
           </div>
         )}
  
